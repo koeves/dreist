@@ -47,6 +47,10 @@ WAVE_LINE_LOOPING = (74, 78, 78)
 WAVE_LIGHT = (218, 224, 228)
 WAVE_MARKER = (237, 241, 242)
 WAVE_ACCENT = (115, 172, 219)
+# The envelope overlay: a deeper shade of the original's blue, so the
+# envelope stands out from the wave.
+WAVE_ENVELOPE_LINE = (30, 105, 180)
+WAVE_ENVELOPE_BACK = (60, 130, 200)
 
 
 def rgb(c):
@@ -84,7 +88,8 @@ COLOURS = [
     ("WaveLight", rgb(WAVE_LIGHT)),
     ("WaveMarker", rgb(WAVE_MARKER)),
     ("WaveLoopMarker", rgb(WAVE_ACCENT)),
-    ("WaveEnvelope", rgb(WAVE_ACCENT)),
+    ("WaveEnvelopeLine", rgb(WAVE_ENVELOPE_LINE)),
+    ("WaveEnvelopeBack", rgb(WAVE_ENVELOPE_BACK)),
     # Translucent variants.
     ("PanelDarkestAlpha075", ("PanelDarkest", "alpha=0.75")),
     ("PanelDarkAlpha07", ("PanelDark", "alpha=0.7")),
@@ -357,8 +362,8 @@ S("WaveDisplayStyle", kind="WaveDisplayStyle", enumDisabledDrawMode="NormalDrawi
   colFill="WaveFill", colAltFill="WaveAltFill", colTimelineBackground="WaveLine", colTimelineText="WaveLight",
   colTimelineMarkers="WaveLight", colCenterLine="WaveLine", colLine="WaveLine", colLineDisabled="WaveLineDisabled", colLineLooping="WaveLineLooping",
   colStartMarker="WaveMarker", colEndMarker="WaveMarker", colLoopStartMarker="WaveLoopMarker", colLoopEndMarker="WaveLoopMarker",
-  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="WaveEnvelope", colEnvelopeLine="WaveEnvelope",
-  colEnvelopeGrab="WaveEnvelope")
+  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="WaveEnvelopeBack", colEnvelopeLine="WaveEnvelopeLine",
+  colEnvelopeGrab="WaveEnvelopeLine")
 S("WaveDisplayZoomSliderStyle", "ScrollbarStyle", colFill="EditorMedium", colBorder="Transparent")
 S("WaveDisplayZoomSliderWaveStyle", "WaveDisplayStyle", "WaveDisplayStyle", colLine="WaveLight")
 ZOOM = dict(optDrawShadow="false", colText="PanelMedium", colAltText="EditorAltBrightest", **CLEAR)
