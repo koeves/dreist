@@ -3,7 +3,8 @@
 Writes assets/ui/Skin/Styles/Dreist.style/{Colours,Fonts,Styles}.stylesheet
 and assets/ui/Skin/project.gltinfo. Style and colour *names* are the
 interface the skins and the editor code look up; every value is ours,
-except the wave display's, which keeps the original's exact colours.
+except the wave display's, which follows the original's colours on a
+lighter background.
 
 The look: dark ink chrome around pale paper panels, a cool slate scale in
 between, one sky-blue accent, a hot pink for record/mute and a yellow for
@@ -37,20 +38,16 @@ SOLO = (232, 207, 42)
 GRAD_TOP = (216, 223, 228)
 GRAD_BOTTOM = (176, 190, 201)
 
-# The wave display (and its envelope overlay) keeps the original's exact
-# colours, so the waveform and envelopes read as they do there.
-WAVE_FILL = (218, 224, 228)
-WAVE_ALT_FILL = (177, 191, 202)
+# The wave display (and its envelope overlay) uses the original's colours,
+# on a lighter neutral background so the blue envelope area stands out.
+WAVE_FILL = (236, 238, 239)
+WAVE_ALT_FILL = (214, 217, 219)
 WAVE_LINE = (103, 110, 114)
 WAVE_LINE_DISABLED = (186, 188, 189)
 WAVE_LINE_LOOPING = (74, 78, 78)
 WAVE_LIGHT = (218, 224, 228)
 WAVE_MARKER = (237, 241, 242)
 WAVE_ACCENT = (115, 172, 219)
-# The envelope overlay: a deeper shade of the original's blue, so the
-# envelope stands out from the wave.
-WAVE_ENVELOPE_LINE = (30, 105, 180)
-WAVE_ENVELOPE_BACK = (60, 130, 200)
 
 
 def rgb(c):
@@ -88,8 +85,7 @@ COLOURS = [
     ("WaveLight", rgb(WAVE_LIGHT)),
     ("WaveMarker", rgb(WAVE_MARKER)),
     ("WaveLoopMarker", rgb(WAVE_ACCENT)),
-    ("WaveEnvelopeLine", rgb(WAVE_ENVELOPE_LINE)),
-    ("WaveEnvelopeBack", rgb(WAVE_ENVELOPE_BACK)),
+    ("WaveEnvelope", rgb(WAVE_ACCENT)),
     # Translucent variants.
     ("PanelDarkestAlpha075", ("PanelDarkest", "alpha=0.75")),
     ("PanelDarkAlpha07", ("PanelDark", "alpha=0.7")),
@@ -362,8 +358,8 @@ S("WaveDisplayStyle", kind="WaveDisplayStyle", enumDisabledDrawMode="NormalDrawi
   colFill="WaveFill", colAltFill="WaveAltFill", colTimelineBackground="WaveLine", colTimelineText="WaveLight",
   colTimelineMarkers="WaveLight", colCenterLine="WaveLine", colLine="WaveLine", colLineDisabled="WaveLineDisabled", colLineLooping="WaveLineLooping",
   colStartMarker="WaveMarker", colEndMarker="WaveMarker", colLoopStartMarker="WaveLoopMarker", colLoopEndMarker="WaveLoopMarker",
-  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="WaveEnvelopeBack", colEnvelopeLine="WaveEnvelopeLine",
-  colEnvelopeGrab="WaveEnvelopeLine")
+  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="WaveEnvelope", colEnvelopeLine="WaveEnvelope",
+  colEnvelopeGrab="WaveEnvelope")
 S("WaveDisplayZoomSliderStyle", "ScrollbarStyle", colFill="EditorMedium", colBorder="Transparent")
 S("WaveDisplayZoomSliderWaveStyle", "WaveDisplayStyle", "WaveDisplayStyle", colLine="WaveLight")
 ZOOM = dict(optDrawShadow="false", colText="PanelMedium", colAltText="EditorAltBrightest", **CLEAR)
