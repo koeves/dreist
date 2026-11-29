@@ -3,8 +3,8 @@
 Writes assets/ui/Skin/Styles/Dreist.style/{Colours,Fonts,Styles}.stylesheet
 and assets/ui/Skin/project.gltinfo. Style and colour *names* are the
 interface the skins and the editor code look up; every value is ours,
-except the wave display's, which follows the original's colours on a
-lighter background.
+except the wave display's, which follows the original's (its background as
+the original's manual shows it).
 
 The look: dark ink chrome around pale paper panels, a cool slate scale in
 between, one sky-blue accent, a hot pink for record/mute and a yellow for
@@ -38,10 +38,12 @@ SOLO = (232, 207, 42)
 GRAD_TOP = (216, 223, 228)
 GRAD_BOTTOM = (176, 190, 201)
 
-# The wave display (and its envelope overlay) uses the original's colours,
-# on a lighter neutral background so the blue envelope area stands out.
-WAVE_FILL = (236, 238, 239)
-WAVE_ALT_FILL = (214, 217, 219)
+# The wave display (and its envelope overlay) uses the original's colours.
+# The background gradient is the lighter one of the original's manual
+# screenshots (measured there), on which the envelope's blue fill stands
+# out; the shipped skin's is darker (218, 224, 228 / 177, 191, 202).
+WAVE_FILL = (226, 231, 234)
+WAVE_ALT_FILL = (193, 201, 211)
 WAVE_LINE = (103, 110, 114)
 WAVE_LINE_DISABLED = (186, 188, 189)
 WAVE_LINE_LOOPING = (74, 78, 78)
