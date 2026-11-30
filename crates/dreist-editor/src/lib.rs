@@ -536,7 +536,11 @@ impl Editor {
     pub fn set_seq_steps(&mut self, steps: [i32; 16]) {
         if self.model.seq_steps != steps {
             self.model.seq_steps = steps;
-            self.repaint_transmod();
+            // The sequencers sit in the slots, not the source selector.
+            if let Some(p) = self.transmod.slots_path() {
+                let r = self.app.abs_rect(p);
+                self.app.invalidate_rect(r);
+            }
         }
     }
 
