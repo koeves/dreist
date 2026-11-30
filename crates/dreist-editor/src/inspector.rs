@@ -188,6 +188,9 @@ pub struct Inspector {
     env_visible: (bool, bool),
     /// Envelope handle drag: (Amp?, handle 0..7).
     env_drag: Option<(bool, usize)>,
+    /// The selected layer's live loop start / end offsets ([re:9bdc60];
+    /// None before the engine reported them).
+    live_loop: Option<[f32; 2]>,
     /// The display span (frames) held while an envelope handle is dragged
     /// ([re:fe47ed]: set on the press, cleared on the release).
     span_freeze: Option<f32>,
@@ -240,6 +243,7 @@ impl Inspector {
                 env_visible: (true, true),
                 env_drag: None,
                 span_freeze: None,
+                live_loop: None,
                 timeline_beats: crate::timeline::beats_mode("PadEdit"),
                 timeline_menu: None,
             });
@@ -312,6 +316,7 @@ impl Inspector {
             },
             env_drag: None,
             span_freeze: None,
+            live_loop: None,
             timeline_beats: crate::timeline::beats_mode("PadEdit"),
             timeline_menu: None,
         })
@@ -481,14 +486,28 @@ impl Inspector {
     /// [re:c4583c]: the layer panel's transmod knobs and sliders show the
     /// selected layer's live values (−1, nothing played yet, as 0). Returns
     /// the controls whose mark moved.
-    pub fn live_marks(&self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+    pub fn live_marks(&mut self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
         let e = model.engine;
         let Some(pp) = self.params.clone() else { return Vec::new() };
         if live.view.engine != e || live.view.pad != model.pad[e] {
             return Vec::new();
         }
         let Some(vals) = live.layers.get(model.layer[e]) else { return Vec::new() };
-        crate::model::mark_under(app, &pp, &mut |c| param_for_control(&c.name).and_then(|p| vals.get(p as usize)).map(|v| (*v, false)))
+        let mut out = crate::model::mark_under(app, &pp, &mut |c| param_for_control(&c.name).and_then(|p| vals.get(p as usize)).map(|v| (*v, false)));
+        // [re:9bdc60]: the loop offset bars follow the live offsets.
+        let lp = [vals[LayerParam::SampleLoopStartPoint as usize], vals[LayerParam::SampleLoopEndPoint as usize]];
+        let lp = lp.iter().all(|v| *v >= 0.0).then_some(lp);
+        let moved = match (lp, self.live_loop) {
+            (Some(a), Some(b)) => a.iter().zip(&b).any(|(x, y)| (x - y).abs() >= 1e-6),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if moved {
+            self.live_loop = lp;
+            if let Some(w) = self.host.as_ref().and_then(|h| app.ctrl(h).and_then(|c| c.path_of("WaveDisplay")).map(|p| [h.clone(), p].concat())) {
+                out.push(w);
+            }
+        }
+        out
     }
 
     pub fn sync(&mut self, app: &mut App, model: &Model) {
@@ -1100,6 +1119,19 @@ impl Inspector {
         if m.looping {
             marker(p, m.loop_start, s.colour(WAVE_STYLE, "colLoopStartMarker", purple));
             marker(p, m.loop_end.min(pk.frames as u32 - 1), s.colour(WAVE_STYLE, "colLoopEndMarker", purple));
+            // [re:9bdc60]: the loop start / end offsets as 6 px bars at
+            // alpha 0.4 from the loop point to where the (live) offset moves
+            // it. The original starts each bar at its crossfade's end; the
+            // crossfades wait for the decompiler, so the bars start at the
+            // loop points.
+            let base = |p: LayerParam| model.layer_param(e, pad, l, p);
+            let [ls_off, le_off] = self.live_loop.unwrap_or([base(LayerParam::SampleLoopStartPoint), base(LayerParam::SampleLoopEndPoint)]);
+            let x_of = |f: f32| ((f / frames - v0) / vl * w).round();
+            for (v, from, top, col, start_side) in [(ls_off, m.loop_start, wy + 3.0, "colLoopStartMarker", true), (le_off, m.loop_end, wy + h - 6.0, "colLoopEndMarker", false)] {
+                let Some(to) = loop_offset_frame(v, m.start as f32, (m.end.max(1) - 1) as f32, m.loop_start as f32, m.loop_end as f32, start_side) else { continue };
+                let c = s.colour(WAVE_STYLE, col, purple).with_alpha(0.4);
+                p.line(x_of(from as f32), top, x_of(to), top, c, 6.0);
+            }
         }
         // [re:c29608]: Amp (top half when both
         // show) and Free envelopes over the waveform.
@@ -1147,6 +1179,25 @@ impl Inspector {
             }
         }
     }
+}
+
+/// [re:9bdc60]: where a loop start (`start_side`) or end offset `v` moves
+/// the loop point, in frames: d = 2v − 1, none when |d| < 1e−6; the start
+/// moves towards the end marker (d ≥ 0) or the start marker, the end towards
+/// the end marker or to 64 frames past the loop start, by |d|³ (from
+/// below, (1 − |d|)³ of the way back).
+fn loop_offset_frame(v: f32, start: f32, last: f32, loop_start: f32, loop_end: f32, start_side: bool) -> Option<f32> {
+    let d = v * 2.0 - 1.0;
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let (a, b, k) = match (start_side, d >= 0.0) {
+        (true, true) => (loop_start, last, d * d * d),
+        (true, false) => (start, loop_start, (1.0 - d.abs()).powi(3)),
+        (false, true) => (loop_end, last, d * d * d),
+        (false, false) => (loop_start + 64.0, loop_end, (1.0 - d.abs()).powi(3)),
+    };
+    Some((a + (b - a) * k).floor())
 }
 
 /// The wave display's mapping for the envelope handles.
@@ -1486,6 +1537,20 @@ mod tests {
         assert_eq!(display_span(frames, rate, 0, frames, &EnvTimes { one_shot: true, amp: None, free: None }, None), 10_000.0);
         // A drag holds the span.
         assert_eq!(display_span(frames, rate, 0, frames, &times(true, 0.0, 0.0, 0.0, 0.0), Some(17_000.0)), 17_000.0);
+    }
+
+    /// [re:9bdc60]: the loop offsets' cubic mapping.
+    #[test]
+    fn loop_offsets() {
+        // Centre: no bar.
+        assert_eq!(loop_offset_frame(0.5, 0.0, 999.0, 200.0, 600.0, true), None);
+        // Start offset full up: the last frame; half up: 1/8 of the way.
+        assert_eq!(loop_offset_frame(1.0, 0.0, 999.0, 200.0, 600.0, true), Some(999.0));
+        assert_eq!(loop_offset_frame(0.75, 0.0, 999.0, 200.0, 600.0, true), Some(200.0 + (799.0f32 * 0.125).floor()));
+        // Full down: the start marker; end offset full down: loop start + 64.
+        assert_eq!(loop_offset_frame(0.0, 100.0, 999.0, 200.0, 600.0, true), Some(100.0));
+        assert_eq!(loop_offset_frame(0.0, 100.0, 999.0, 200.0, 600.0, false), Some(264.0));
+        assert_eq!(loop_offset_frame(1.0, 100.0, 999.0, 200.0, 600.0, false), Some(999.0));
     }
 
     #[test]
