@@ -103,7 +103,15 @@ pub struct Transmod {
     /// A slot's Trigger button was clicked: slot and button path, for the
     /// editor to open the trigger panel.
     pub trigger_request: Option<(usize, Vec<usize>)>,
+    /// Per slot: the parameters its last block used ([re:d45697]; −1
+    /// before the engine reported any).
+    live_params: [[f32; dreist_engine::modulation::MAX_PARAMS]; SLOTS],
+    /// Per slot: the S&H / Maths output history, newest last ([re:37ad21]).
+    traces: Vec<Vec<f32>>,
 }
+
+/// The longest output history kept (wider than any display).
+const TRACE_LEN: usize = 1024;
 
 impl Transmod {
     /// The app's menu closed without a pick (Escape, a click elsewhere):
@@ -222,6 +230,60 @@ impl Transmod {
 
     /// The modulator slots' scroll view (what the mini sequencers' steps
     /// repaint).
+    /// One tick of the engine's live modulator values: the S&H and Maths
+    /// displays push the slot's output ([re:37ad21]), the other displays
+    /// redraw from the parameters the slot used when one moves by 1e−6
+    /// ([re:057d77]), and each slot's knobs show those parameters as their
+    /// modulation mark ([re:d45697], the base value before any). Returns the
+    /// controls to repaint.
+    pub fn set_live(&mut self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+        let mut dirty = vec![false; SLOTS];
+        for slot in 0..SLOTS {
+            let kind = modulator(model, slot).and_then(|n| n.attr("Type")).and_then(ModulatorType::from_name);
+            let new = live.mod_params[slot];
+            match kind {
+                Some(ModulatorType::SampleAndHold | ModulatorType::Maths) => {
+                    let t = &mut self.traces[slot];
+                    if t.len() == TRACE_LEN {
+                        t.remove(0);
+                    }
+                    t.push(live.mod_out[slot]);
+                    dirty[slot] = true;
+                }
+                Some(_) => dirty[slot] = new.iter().zip(&self.live_params[slot]).any(|(a, b)| (a - b).abs() >= 1e-6),
+                None => self.traces[slot].clear(),
+            }
+            self.live_params[slot] = new;
+        }
+        let Some(sp) = self.scroller.clone() else { return Vec::new() };
+        let mut out = Vec::new();
+        // The displays to redraw.
+        fn displays(c: &Ctrl, path: &mut Vec<usize>, slots: &[bool], out: &mut Vec<Vec<usize>>) {
+            if c.overload == "TransmodDisplayPanel" && c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()).is_some_and(|s| slots.get(s).copied().unwrap_or(false)) {
+                out.push(path.clone());
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                displays(k, path, slots, out);
+                path.pop();
+            }
+        }
+        if let Some(c) = app.ctrl(&sp) {
+            displays(c, &mut sp.clone(), &dirty, &mut out);
+        }
+        // Knob marks: each slot panel's `Control<i>` shows parameter i.
+        let mut slot = None;
+        let params = self.live_params;
+        out.extend(crate::model::mark_under(app, &sp, &mut |c| {
+            if let Some(s) = c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()) {
+                slot = Some(s);
+            }
+            let i = c.name.strip_prefix("Control")?.parse::<usize>().ok()?;
+            params.get(slot?).and_then(|p| p.get(i)).map(|v| (*v, true))
+        }));
+        out
+    }
+
     pub fn slots_path(&self) -> Option<&[usize]> {
         self.scroller.as_deref()
     }
@@ -313,6 +375,8 @@ impl Transmod {
             src_confirm: None,
             rename: None,
             trigger_request: None,
+            live_params: [[-1.0; dreist_engine::modulation::MAX_PARAMS]; SLOTS],
+            traces: (0..SLOTS).map(|_| Vec::with_capacity(TRACE_LEN)).collect(),
         })
     }
 
@@ -566,9 +630,30 @@ impl Transmod {
         let Some(slot) = c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()) else { return true };
         let Some(n) = modulator(model, slot) else { return true };
         let Some(kind) = n.attr("Type").and_then(ModulatorType::from_name) else { return true };
-        let params: Vec<f32> = kind.params().iter().enumerate().map(|(i, name)| n.f32(&format!("{name}_ActualParameter")).unwrap_or(kind.default_value(i))).collect();
-        let Some(vals) = crate::transmodvis::modulator(kind, &params, w.max(1.0) as usize) else { return true };
         let line = s.colour(style, "colAltBorder", dreist_gui::Colour::WHITE);
+        // [re:37ad21]: S&H and Maths draw their output history, newest at the
+        // right (zeros before it).
+        if matches!(kind, ModulatorType::SampleAndHold | ModulatorType::Maths) {
+            let cols = w.max(1.0) as usize;
+            let t = &self.traces[slot];
+            let take = t.len().min(cols);
+            let vals: Vec<f32> = std::iter::repeat_n(0.0, cols - take).chain(t[t.len() - take..].iter().copied()).collect();
+            let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(x, v)| (x as f32, 3.0 + (h - 6.0) * (1.0 - v.clamp(0.0, 1.0)))).collect();
+            for w2 in pts.windows(2) {
+                p.line(w2[0].0, w2[0].1, w2[1].0, w2[1].1, line, 2.0);
+            }
+            return true;
+        }
+        // [re:057d77]: the shape from the parameters the slot last used,
+        // else the stored ones.
+        let live = &self.live_params[slot];
+        let params: Vec<f32> = kind
+            .params()
+            .iter()
+            .enumerate()
+            .map(|(i, name)| live.get(i).copied().filter(|v| *v >= 0.0).unwrap_or_else(|| n.f32(&format!("{name}_ActualParameter")).unwrap_or(kind.default_value(i))))
+            .collect();
+        let Some(vals) = crate::transmodvis::modulator(kind, &params, w.max(1.0) as usize) else { return true };
         let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(x, v)| (x as f32, 3.0 + (h - 6.0) * (1.0 - v.clamp(0.0, 1.0)))).collect();
         for w2 in pts.windows(2) {
             p.line(w2[0].0, w2[0].1, w2[1].0, w2[1].1, line, 2.0);
