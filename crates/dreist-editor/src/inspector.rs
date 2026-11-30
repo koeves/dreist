@@ -1119,18 +1119,54 @@ impl Inspector {
         if m.looping {
             marker(p, m.loop_start, s.colour(WAVE_STYLE, "colLoopStartMarker", purple));
             marker(p, m.loop_end.min(pk.frames as u32 - 1), s.colour(WAVE_STYLE, "colLoopEndMarker", purple));
-            // [re:9bdc60]: the loop start / end offsets as 6 px bars at
-            // alpha 0.4 from the loop point to where the (live) offset moves
-            // it. The original starts each bar at its crossfade's end; the
-            // crossfades wait for the decompiler, so the bars start at the
-            // loop points.
+            // [re:9bdc60]: the crossfades as curves from the wave's foot
+            // to its centre line (the loop start marker's colour) and back
+            // (the loop end marker's), and the loop start / end offsets as
+            // 6 px bars at alpha 0.4 from each crossfade's end to where the
+            // (live) offset moves the loop point; a bar shows only with its
+            // crossfade.
             let base = |p: LayerParam| model.layer_param(e, pad, l, p);
+            let node = model.layer_node(e, pad, l);
+            let reversed = node.is_some_and(|n| n.truthy("IsReversed"));
+            let alt = base(LayerParam::AltLoopMode) >= 0.5;
+            let view = (v0 * frames, (v0 + vl) * frames);
+            let fades = loop_fades(m.start as f32, m.loop_start as f32, m.loop_end as f32, base(LayerParam::XFadeLoopTime), alt, reversed, view);
+            let exponent = fade_exponent(base(LayerParam::XFadeLoopCurve));
             let [ls_off, le_off] = self.live_loop.unwrap_or([base(LayerParam::SampleLoopStartPoint), base(LayerParam::SampleLoopEndPoint)]);
-            let x_of = |f: f32| ((f / frames - v0) / vl * w).round();
-            for (v, from, top, col, start_side) in [(ls_off, m.loop_start, wy + 3.0, "colLoopStartMarker", true), (le_off, m.loop_end, wy + h - 6.0, "colLoopEndMarker", false)] {
+            let x_of = |f: f32| (f / frames - v0) / vl * w;
+            let (mid, foot) = (wy + (h as i32 / 2) as f32, wy + h - 1.0);
+            let sides = [(ls_off, wy + 3.0, "colLoopStartMarker", true), (le_off, wy + h - 6.0, "colLoopEndMarker", false)];
+            for (k, (fade, (v, top, col, start_side))) in fades.into_iter().zip(sides).enumerate() {
+                let Some(f) = fade else { continue };
+                let c = s.colour(WAVE_STYLE, col, purple);
+                let (xa, xb) = (x_of(f.from), x_of(f.to));
+                let (ia, ib) = (xa as i32, xb as i32);
+                if ib - ia <= 0 {
+                    // No span: a straight line.
+                    if k == 0 {
+                        p.line(ia as f32, foot, xb, mid, c, 1.0);
+                    } else {
+                        p.line(xb, foot, xa, mid, c, 1.0);
+                    }
+                } else {
+                    let step = 1.0 / (ib - ia) as f32;
+                    let mut pb = dreist_gui::tiny_skia::PathBuilder::new();
+                    let mut t = 0.0f32;
+                    for x in ia..=ib {
+                        let y = fade_y(t, exponent, f.rising, mid, foot);
+                        if x == ia {
+                            pb.move_to(x as f32, y);
+                        } else {
+                            pb.line_to(x as f32, y);
+                        }
+                        t += step;
+                    }
+                    if let Some(path) = pb.finish() {
+                        p.stroke_path(&path, c, 1.0);
+                    }
+                }
                 let Some(to) = loop_offset_frame(v, m.start as f32, (m.end.max(1) - 1) as f32, m.loop_start as f32, m.loop_end as f32, start_side) else { continue };
-                let c = s.colour(WAVE_STYLE, col, purple).with_alpha(0.4);
-                p.line(x_of(from as f32), top, x_of(to), top, c, 6.0);
+                p.line(xb, top, x_of(to), top, c.with_alpha(0.4), 6.0);
             }
         }
         // [re:c29608]: Amp (top half when both
@@ -1179,6 +1215,54 @@ impl Inspector {
             }
         }
     }
+}
+
+/// [re:9bdc60]: one loop crossfade on the wave display, in frames, and
+/// whether it rises (from the foot to the centre line) or falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LoopFade {
+    from: f32,
+    to: f32,
+    rising: bool,
+}
+
+/// [re:9bdc60]: the loop start's and the loop end's crossfades. The time X
+/// is half the crossfade amount of the loop (loop start to the frame before
+/// the loop end), at most the frames before the loop start. Forward loops
+/// fade in before the loop start and out before the loop end, reversed ones
+/// after each; alternate loops fade around the loop end (around the loop
+/// start when reversed). Except for a plain forward loop, each shows only
+/// while its end is in the view (`view`, frames).
+fn loop_fades(start: f32, loop_start: f32, loop_end: f32, xfade: f32, alt: bool, reversed: bool, view: (f32, f32)) -> [Option<LoopFade>; 2] {
+    let (a, b) = (loop_start, loop_end - 1.0);
+    let x = (0.5 * xfade * (b - a)).min(a - start);
+    let f = |from: f32, to: f32, rising: bool| LoopFade { from, to, rising };
+    let fades = match (alt, reversed) {
+        (false, false) => return [Some(f(a - x, a, true)), Some(f(b - x, b, false))],
+        (false, true) => [f(a, a + x, true), f(b, b + x, false)],
+        (true, false) => [f(b, b + x, false), f(b - x, b, false)],
+        (true, true) => [f(a - x, a, true), f(a, a + x, false)],
+    };
+    fades.map(|fd| (view.0 <= fd.to && fd.to < view.1).then_some(fd))
+}
+
+/// [re:9bdc60]: the crossfade curve's exponent from XFadeLoopCurve: 1 at
+/// the centre (within 1e−6), c + 0.5 below, 4c − 1 above.
+fn fade_exponent(c: f32) -> f32 {
+    if (c - 0.5).abs() <= 1e-6 {
+        1.0
+    } else if c >= 0.5 {
+        c * 4.0 - 1.0
+    } else {
+        c + 0.5
+    }
+}
+
+/// A crossfade's height at `t` (0..1 across it): t^exponent of the way from
+/// the foot up to the centre line (rising) or down from it.
+fn fade_y(t: f32, exponent: f32, rising: bool, mid: f32, foot: f32) -> f32 {
+    let k = t.powf(exponent);
+    if rising { foot - k * (foot - mid) } else { mid + k * (foot - mid) }
 }
 
 /// [re:9bdc60]: where a loop start (`start_side`) or end offset `v` moves
@@ -1537,6 +1621,36 @@ mod tests {
         assert_eq!(display_span(frames, rate, 0, frames, &EnvTimes { one_shot: true, amp: None, free: None }, None), 10_000.0);
         // A drag holds the span.
         assert_eq!(display_span(frames, rate, 0, frames, &times(true, 0.0, 0.0, 0.0, 0.0), Some(17_000.0)), 17_000.0);
+    }
+
+    /// [re:9bdc60]: which side of the loop points the crossfades sit on.
+    #[test]
+    fn loop_fade_sides() {
+        let all = (0.0, 10_000.0);
+        let f = |from: f32, to: f32, rising: bool| Some(LoopFade { from, to, rising });
+        // X = min(0.5 · 0.5 · (799 − 200), 200 − 100) = 100.
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, false, all), [f(100.0, 200.0, true), f(699.0, 799.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, true, all), [f(200.0, 300.0, true), f(799.0, 899.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, true, false, all), [f(799.0, 899.0, false), f(699.0, 799.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, true, true, all), [f(100.0, 200.0, true), f(200.0, 300.0, false)]);
+        // Short fades: a quarter of the loop.
+        assert_eq!(loop_fades(0.0, 200.0, 801.0, 0.25, false, false, all)[0], f(125.0, 200.0, true));
+        // Out of view: only a plain forward loop keeps both.
+        let view = (0.0, 500.0);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, false, view), [f(100.0, 200.0, true), f(699.0, 799.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, true, view), [f(200.0, 300.0, true), None]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, true, false, view), [None, None]);
+    }
+
+    #[test]
+    fn fade_curves() {
+        assert_eq!(fade_exponent(0.5), 1.0);
+        assert_eq!(fade_exponent(0.0), 0.5);
+        assert_eq!(fade_exponent(1.0), 3.0);
+        // Rising from the foot (100) to the centre (50), falling back.
+        assert_eq!(fade_y(0.0, 1.0, true, 50.0, 100.0), 100.0);
+        assert_eq!(fade_y(1.0, 1.0, true, 50.0, 100.0), 50.0);
+        assert_eq!(fade_y(0.5, 2.0, false, 50.0, 100.0), 62.5);
     }
 
     /// [re:9bdc60]: the loop offsets' cubic mapping.
