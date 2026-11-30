@@ -32,6 +32,13 @@ use crate::{EditorError, err};
 
 const WAVE_STYLE: &str = "WaveDisplayStyle";
 
+/// The layer panel's transmod controls: the curve knobs and the A / D / H
+/// / S / R sliders, which take the selected source's depth like the knobs
+/// ([re:654080] [re:e0f4a6]).
+fn is_transmod(c: &Ctrl) -> bool {
+    matches!(c.class.as_str(), "CtrlTransmodKnob" | "CtrlTransmodSlider")
+}
+
 /// The layer settings behind the LayerParams toggles: Reverse
 /// `IsReversed`, Phase `PhasePosition` < 0, Env Mode `EnvTracksPitch`,
 /// LayerMode `SynthesisMode` = VintageSampler.
@@ -545,11 +552,7 @@ impl Inspector {
                         "CtrlTransmodKnob" | "CtrlTransmodSlider" => {
                             crate::model::mark_modulation(k, crate::model::modulation_mask(node, par.name()) != 0, polar);
                             let depth = src.attr(par.name()).and_then(|a| node.and_then(|n| n.f32(&a))).unwrap_or(0.0);
-                            if k.class == "CtrlTransmodKnob" {
-                                crate::model::bind_knob(k, source, base, depth);
-                            } else {
-                                k.value = base;
-                            }
+                            crate::model::bind_knob(k, source, base, depth);
                         }
                         "CtrlKnob" | "CtrlSlider" => k.value = base,
                         "CtrlButton" => k.on = base >= 0.5,
@@ -815,7 +818,7 @@ impl Inspector {
                     return false;
                 }
                 let Some(par) = param_for_control(name) else { return false };
-                let is_tm = app.ctrl(path).is_some_and(|c| c.class == "CtrlTransmodKnob");
+                let is_tm = app.ctrl(path).is_some_and(is_transmod);
                 for (src, v) in crate::model::knob_edits(app.ctrl(path), if is_tm { model.source } else { 0 }, *value) {
                     out.push(msg(id::SET_LAYER_PARAMETER, &idx, &[par as u8 as f32, v, src as f32]));
                 }
@@ -904,7 +907,7 @@ impl Inspector {
                 .map(|_| crate::model::modulation_mask(model.pad_node(e, model.pad[e]), dreist_formats::PadParam::V2A.name()));
         }
         let c = app.ctrl(path)?;
-        if c.class != "CtrlTransmodKnob" {
+        if !is_transmod(c) {
             return None;
         }
         let par = param_for_control(&c.name)?;
@@ -939,7 +942,7 @@ impl Inspector {
     /// ([re:bed354]): 0x68 per source; port: the parameter's depth 0 for
     /// sources 1..=28.
     pub fn remove_modulation(&self, app: &App, model: &Model, path: &[usize]) -> Vec<Command> {
-        if !self.params.as_ref().is_some_and(|pp| path.starts_with(pp)) || !app.ctrl(path).is_some_and(|c| c.class == "CtrlTransmodKnob") {
+        if !self.params.as_ref().is_some_and(|pp| path.starts_with(pp)) || !app.ctrl(path).is_some_and(is_transmod) {
             return Vec::new();
         }
         let Some(par) = app.ctrl(path).and_then(|c| param_for_control(&c.name)) else { return Vec::new() };

@@ -2729,6 +2729,46 @@ fn modulated_knob_centre_edits_the_base_and_ring_the_depth() {
 }
 
 #[test]
+fn envelope_sliders_take_the_selected_sources_depth() {
+    use dreist_gui::app::MouseButton;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.source = 5;
+    ed.sync();
+    let Some(k) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    assert_eq!(ed.app.ctrl(&k).unwrap().class, "CtrlTransmodSlider");
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("editingDepth"), Some("true"));
+    let (ox, oy) = ed.app.origin(&k);
+    let r = ed.app.ctrl(&k).unwrap().rect;
+    let drag = |ed: &mut Editor, x: f32, y: f32| {
+        ed.take_commands();
+        for e in ed.app.mouse_move(x, y) {
+            ed.handle(&e);
+        }
+        for e in ed.app.mouse_down(MouseButton::Left) {
+            ed.handle(&e);
+        }
+        for e in ed.app.mouse_move(x, y - 40.0) {
+            ed.handle(&e);
+        }
+        for e in ed.app.mouse_up(MouseButton::Left) {
+            ed.handle(&e);
+        }
+        ed.take_commands().into_iter().filter_map(|c| if let Command::Message(m) = c { Some(m) } else { None }).rfind(|m| m.kind == dreist_engine::binding::id::SET_LAYER_PARAMETER)
+    };
+    // The modulation strip (right edge): the depth for source 5.
+    let m = drag(&mut ed, (ox + r.w) as f32 - 1.0, (oy + r.h / 2) as f32).expect("depth edit");
+    assert_eq!(m.value[0], dreist_formats::LayerParam::AmpEnvAttack as u8 as f32);
+    assert_eq!(m.value[2], 5.0);
+    // With no source selected the slider edits the base.
+    ed.model.source = 0;
+    ed.sync();
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("editingDepth"), None);
+    std::thread::sleep(std::time::Duration::from_millis(410));
+    let m = drag(&mut ed, (ox + r.w / 2) as f32, (oy + r.h / 2) as f32).expect("base edit");
+    assert_eq!(m.value[2], 0.0);
+}
+
+#[test]
 fn modulator_retrigger_flashes_its_source_button() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     let Some(f) = ed.app.root.path_of("FlashSrc5") else { return };
