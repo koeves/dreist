@@ -215,10 +215,15 @@ impl Transmod {
     }
 
     /// Advance the flashes; whether anything changed.
-    /// The modulator panel's path (what its flashes and mini-sequencer
-    /// steps repaint).
+    /// The source selector's path (what its flashes repaint).
     pub fn panel_path(&self) -> Option<&[usize]> {
         self.select.as_deref()
+    }
+
+    /// The modulator slots' scroll view (what the mini sequencers' steps
+    /// repaint).
+    pub fn slots_path(&self) -> Option<&[usize]> {
+        self.scroller.as_deref()
     }
 
     pub fn animate_flashes(&mut self, app: &mut App) -> bool {

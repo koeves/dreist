@@ -4477,3 +4477,20 @@ fn unsaved_project_finds_layer_samples() {
     assert_eq!(model.layer_sample(0, 0, 0), Some(f));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A mini sequencer step change repaints the modulator slots (where the
+/// sequencers are drawn), not only the source selector.
+#[test]
+fn sequencer_step_repaints_the_slots() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let Some(slots) = ed.transmod.slots_path().map(<[usize]>::to_vec) else { return };
+    let want = ed.app.abs_rect(&slots);
+    ed.app.dirty = false;
+    let mut steps = [-1; 16];
+    steps[0] = 3;
+    ed.set_seq_steps(steps);
+    assert!(ed.app.pending_damage().contains(&want), "{:?} not in {:?}", want, ed.app.pending_damage());
+    let n = ed.app.pending_damage().len();
+    ed.set_seq_steps(steps);
+    assert_eq!(ed.app.pending_damage().len(), n, "an unchanged step repaints nothing");
+}
