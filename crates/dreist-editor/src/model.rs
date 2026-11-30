@@ -86,6 +86,46 @@ pub fn mark_modulation(c: &mut dreist_gui::Ctrl, modulated: bool, polar: bool) {
     }
 }
 
+/// [re:c9b4e9]: a transmod control's live modulation mark. A negative
+/// value (nothing played yet) shows the control's base value when
+/// `fallback`, else 0 (the layer panel clamps it); the control repaints
+/// only when the mark moves by 1e−6 or more. Returns whether it changed.
+pub fn set_mod_position(c: &mut dreist_gui::Ctrl, v: f32, fallback: bool) -> bool {
+    if !matches!(c.class.as_str(), "CtrlTransmodKnob" | "CtrlTransmodSlider") {
+        return false;
+    }
+    let base = || c.attr("baseValue").filter(|_| c.attr("editingDepth") == Some("true")).and_then(|b| b.parse::<f32>().ok()).unwrap_or(c.value);
+    let v = if v < 0.0 && fallback { base() } else { v }.clamp(0.0, 1.0);
+    let old = c.attr("modPosition").and_then(|o| o.parse::<f32>().ok());
+    if old.is_some_and(|o| (o - v).abs() < 1e-6) {
+        return false;
+    }
+    c.set_attr("modPosition", v.to_string());
+    true
+}
+
+/// Walk the controls under `root` and set each one's mark from `value`
+/// (`None` leaves it), returning the paths of the marks that moved.
+pub fn mark_under(app: &mut dreist_gui::app::App, root: &[usize], value: &mut dyn FnMut(&dreist_gui::Ctrl) -> Option<(f32, bool)>) -> Vec<Vec<usize>> {
+    fn walk(c: &mut dreist_gui::Ctrl, path: &mut Vec<usize>, value: &mut dyn FnMut(&dreist_gui::Ctrl) -> Option<(f32, bool)>, out: &mut Vec<Vec<usize>>) {
+        if let Some((v, fallback)) = value(c) {
+            if set_mod_position(c, v, fallback) {
+                out.push(path.clone());
+            }
+        }
+        for (i, k) in c.children.iter_mut().enumerate() {
+            path.push(i);
+            walk(k, path, value, out);
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(c) = app.ctrl_mut(root) {
+        walk(c, &mut root.to_vec(), value, &mut out);
+    }
+    out
+}
+
 /// Whether transmod source `source` (index into `TransmodSource::ALL`) is
 /// bipolar: its `Polar_<source>` document flag is false (unipolar is the
 /// default).

@@ -478,6 +478,19 @@ impl Inspector {
         }
     }
 
+    /// [re:c4583c]: the layer panel's transmod knobs and sliders show the
+    /// selected layer's live values (−1, nothing played yet, as 0). Returns
+    /// the controls whose mark moved.
+    pub fn live_marks(&self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+        let e = model.engine;
+        let Some(pp) = self.params.clone() else { return Vec::new() };
+        if live.view.engine != e || live.view.pad != model.pad[e] {
+            return Vec::new();
+        }
+        let Some(vals) = live.layers.get(model.layer[e]) else { return Vec::new() };
+        crate::model::mark_under(app, &pp, &mut |c| param_for_control(&c.name).and_then(|p| vals.get(p as usize)).map(|v| (*v, false)))
+    }
+
     pub fn sync(&mut self, app: &mut App, model: &Model) {
         self.vsplit.sync(app, model);
         // [re:87b7a3]: a new layer / file gets the auto zoom
