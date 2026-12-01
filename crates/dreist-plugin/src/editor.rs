@@ -476,6 +476,7 @@ impl Editor for DreistEditor {
             // Take what the audio thread left, then act on it without the
             // lock (the audio thread only ever try_locks it).
             if let Ok(mut s) = bridge.state.try_lock() {
+                s.mod_view = ed.live_view();
                 inbox.collect(&mut s);
             } else {
                 return;
@@ -485,6 +486,9 @@ impl Editor for DreistEditor {
             }
             if let Some(st) = inbox.seq_steps.take() {
                 ed.set_seq_steps(st);
+            }
+            if let Some(live) = inbox.mod_live.take() {
+                ed.set_live(&live);
             }
             ed.set_host_loop(inbox.host_loop);
             if inbox.tempo > 0.0 {

@@ -2768,6 +2768,29 @@ fn envelope_sliders_take_the_selected_sources_depth() {
     assert_eq!(m.value[2], 0.0);
 }
 
+/// [re:c4583c] [re:c9b4e9]: the layer panel's transmod controls show the
+/// selected layer's live values (−1 as 0); an unchanged value leaves the
+/// mark alone, and another pad's values are ignored.
+#[test]
+fn live_values_move_the_layer_panel_marks() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(k) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    let Some(cut) = ed.app.root.path_of("Cutoff") else { return };
+    let mut live = dreist_engine::livemod::LiveSnapshot { view: ed.live_view(), ..Default::default() };
+    live.layers[0][dreist_formats::LayerParam::AmpEnvAttack as usize] = 0.4;
+    ed.set_live(&live);
+    let mark = |ed: &Editor, p: &[usize]| ed.app.ctrl(p).unwrap().attr("modPosition").map(str::to_string);
+    assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
+    assert_eq!(mark(&ed, &cut).as_deref(), Some("0"), "nothing played: 0");
+    // Another pad's snapshot leaves the marks.
+    let mut other = live.clone();
+    other.view.pad = 5;
+    other.layers[0][dreist_formats::LayerParam::AmpEnvAttack as usize] = 0.9;
+    ed.set_live(&other);
+    assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
+}
+
 #[test]
 fn modulator_retrigger_flashes_its_source_button() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };

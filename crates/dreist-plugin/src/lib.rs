@@ -495,6 +495,11 @@ impl Plugin for DreistPlugin {
                 *st = engine.current_step(e);
             }
             s.seq_steps = Some(engine.seq_steps());
+            // The values the editor's modulation marks show (filled in
+            // place, no allocation).
+            let view = s.mod_view;
+            engine.fill_live(view, &mut s.mod_live);
+            s.mod_fresh = true;
             s.mods_triggered |= std::mem::take(&mut engine.mods_triggered);
             let held = s.sampler.meters;
             s.sampler = dreist_editor::model::SamplerView::of(&engine.sampler);
