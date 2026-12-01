@@ -36,14 +36,14 @@ const LIST_STYLE: &str = "BrowserListViewStyle";
 /// Source list items: a 16 px icon at x 16, the name after it.
 const SOURCE_TEXT_X: f32 = 36.0;
 
-/// Listed files besides projects and kits of every family.
-const EXTENSIONS: [&str; 13] = ["wav", "aif", "aiff", "patterntemplate", "rx2", "rex", "rcy", "rex2", "rcso", "gru", "kit", "g01", "g24"];
+/// Listed files besides projects, kits of every family and audio files.
+const EXTENSIONS: [&str; 10] = ["patterntemplate", "rx2", "rex", "rcy", "rex2", "rcso", "gru", "kit", "g01", "g24"];
 
 /// Whether the browser lists a file with extension `e`.
 fn listed(e: &std::ffi::OsStr) -> bool {
     use dreist_formats::profile::{DocKind, doc_kind};
     let e = e.to_string_lossy();
-    matches!(doc_kind(&e), Some(DocKind::Project | DocKind::Kit)) || EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))
+    matches!(doc_kind(&e), Some(DocKind::Project | DocKind::Kit)) || dreist_engine::audio::is_supported(&e) || EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))
 }
 
 #[derive(Clone, Debug)]
@@ -519,7 +519,7 @@ pub fn random_sounds(dir: &Path, seed: u64) -> Vec<PathBuf> {
         for e in list(&d) {
             if e.dir {
                 stack.push(e.path);
-            } else if e.path.extension().is_some_and(|x| ["wav", "aif", "aiff"].iter().any(|a| x.eq_ignore_ascii_case(a))) {
+            } else if e.path.extension().is_some_and(|x| dreist_engine::audio::is_supported(&x.to_string_lossy())) {
                 files.push(e.path);
             }
         }
@@ -1706,7 +1706,7 @@ impl Browser {
     /// off, not a file the slicer takes; [re:8e7ba7]).
     fn previews_on_press(&self, en: &Entry) -> bool {
         let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && self.preview_mode && !self.auto_load && matches!(ext.as_str(), "wav" | "aif" | "aiff") && !(self.slice_mode && en.path.parent().is_none_or(slicing_allowed))
+        !en.dir && self.preview_mode && !self.auto_load && dreist_engine::audio::is_supported(&ext) && !(self.slice_mode && en.path.parent().is_none_or(slicing_allowed))
     }
 
     #[cfg(test)]
@@ -1831,9 +1831,9 @@ impl Browser {
                     out.push(model.rebuild_command());
                 }
             }
-            "wav" | "aif" | "aiff" if self.slice_mode && en.path.parent().is_none_or(slicing_allowed) => self.slice_request = Some(en.path),
-            "wav" | "aif" | "aiff" if self.preview_mode && !self.auto_load => self.preview(&en.path, out),
-            "wav" | "aif" | "aiff" => {
+            e if dreist_engine::audio::is_supported(e) && self.slice_mode && en.path.parent().is_none_or(slicing_allowed) => self.slice_request = Some(en.path),
+            e if dreist_engine::audio::is_supported(e) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
+            e if dreist_engine::audio::is_supported(e) => {
                 load_sample_into_doc(model, &en.path);
                 out.push(model.rebuild_command());
             }
@@ -2514,6 +2514,14 @@ fn disk_icon(p: &mut Painter, r: RectF, ink: Colour, paper: Colour) {
 mod search_tests {
     use super::*;
 
+    #[test]
+    fn compressed_audio_is_listed_as_audio() {
+        for e in ["flac", "OGG", "mp3", "wav", "aif"] {
+            assert!(listed(std::ffi::OsStr::new(e)) && crate::search::is_audio(e), "{e}");
+        }
+        assert!(!listed(std::ffi::OsStr::new("m4a")));
+    }
+
     /// Repro: Drives listed macOS's `/Volumes` only, so it stayed empty on
     /// Linux, where removable drives mount under `/media/<user>`,
     /// `/run/media/<user>`, `/media` or `/mnt`.
@@ -2570,7 +2578,7 @@ mod search_tests {
         assert!(!v.is_empty() && v.len() <= 64);
         let set: std::collections::HashSet<_> = v.iter().collect();
         assert_eq!(set.len(), v.len());
-        assert!(v.iter().all(|p| p.extension().is_some_and(|e| ["wav", "aif", "aiff"].iter().any(|x| e.eq_ignore_ascii_case(x)))));
+        assert!(v.iter().all(|p| p.extension().is_some_and(|e| dreist_engine::audio::is_supported(&e.to_string_lossy()))));
     }
 
     #[test]
