@@ -644,6 +644,37 @@ impl FxPanel {
         });
     }
 
+    /// The shown chain's index (`[engine, pad, layer]`, as the engine's
+    /// live values address it).
+    pub(crate) fn live_index(&self) -> Option<[i8; 3]> {
+        self.built.as_ref().map(|(t, _)| t.index().map(|v| v as i8))
+    }
+
+    /// [re:55a64c]: each effect card's knobs show the chain's live values
+    /// (the base value before anything played). Returns the moved marks.
+    pub(crate) fn live_marks(&self, app: &mut App, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+        if live.view.fx.is_none() || live.view.fx != self.live_index() {
+            return Vec::new();
+        }
+        let mut slot = None;
+        let host = self.host.clone();
+        // Cards come before their controls in the walk.
+        crate::model::mark_under(app, &host, &mut |c| {
+            if let Some(s) = c.attr("fxSlot").and_then(|v| v.parse::<usize>().ok()) {
+                slot = Some(s);
+                return None;
+            }
+            let vals = live.fx.get(slot?)?;
+            let k = match c.name.as_str() {
+                "MixKnob" => 12,
+                "OutputKnob" => 13,
+                "TrimKnob" => 14,
+                n => n.strip_prefix("Control")?.parse::<usize>().ok()?.checked_sub(1)?,
+            };
+            vals.get(k).map(|v| (*v, true))
+        })
+    }
+
     /// The shown chain's index and, per effect card with a gain-reduction
     /// meter, its slot and the meter's path.
     pub(crate) fn meters(&self, app: &App) -> Option<([i8; 3], Vec<(usize, Vec<usize>)>)> {

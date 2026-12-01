@@ -5,6 +5,31 @@
 use crate::*;
 
 impl Editor {
+    /// What the modulation marks need from the engine: the selected engine
+    /// and pad, and the effect chain on screen.
+    pub fn live_view(&self) -> dreist_engine::livemod::LiveView {
+        let e = self.model.engine;
+        let fx = self.mixers.iter().filter(|m| self.app.shown(&m.page)).find_map(|m| m.fx_panel().and_then(|f| f.live_index()));
+        dreist_engine::livemod::LiveView { engine: e, pad: self.model.pad[e], fx }
+    }
+
+    /// One tick of live modulation values: the transmod controls on screen
+    /// move their marks ([re:c4583c] [re:55a64c] [re:cd91fd]), repainting
+    /// only those that moved ([re:c9b4e9]).
+    pub fn set_live(&mut self, live: &dreist_engine::livemod::LiveSnapshot) {
+        let mut moved = self.inspector.live_marks(&mut self.app, &self.model, live);
+        moved.extend(self.transmod.set_live(&mut self.app, &self.model, live));
+        for m in &self.mixers {
+            moved.extend(m.live_marks(&mut self.app, &self.model, live));
+        }
+        for p in moved {
+            if self.app.shown(&p) {
+                let r = self.app.abs_rect(&p);
+                self.app.invalidate_rect(r);
+            }
+        }
+    }
+
     /// One meter tick from the engine's peak levels (the caller clears
     /// them afterwards, as the original clears all meters).
     pub fn update_meters(&mut self, levels: &dreist_engine::Meters) {
