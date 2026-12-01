@@ -691,12 +691,11 @@ impl Inspector {
                     dreist_gui::app::MouseKind::Down => {
                         if let Some(hit) = env_hit(model, e, p, l, self.env_visible, &geo, *x, y) {
                             self.env_drag = Some(hit);
-                            // [re:fe47ed]: the span stays at least the
-                            // envelopes' end (not less the start marker)
-                            // until the release.
-                            let m = wave_markers(model, e, p, l, frames);
-                            let end = env_end_secs(rate, m.start, m.end, &layer_env_times(model, e, p, l, self.env_visible));
-                            self.span_freeze = Some(((end * rate as f64) as f32).max(frames as f32));
+                            // [re:fe47ed]: the span holds until the release
+                            // (it grows with the envelopes, never shrinks).
+                            // It starts at the span shown, so the press
+                            // leaves the display where it is.
+                            self.span_freeze = Some(span);
                             return true;
                         }
                     }

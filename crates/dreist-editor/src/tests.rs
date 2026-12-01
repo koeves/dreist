@@ -4585,3 +4585,44 @@ fn browser_lists_repaint_whole() {
     found.sort();
     assert_eq!(found, [("BrowserFileHeadings", true), ("BrowserFileList", true), ("BrowserPathNavigator", true), ("BrowserSourceList", true), ("PatternGrid", false)].map(|(n, b)| (n.to_string(), b)));
 }
+
+/// The path of the first control with this overload class.
+fn path_of_overload(c: &dreist_gui::ctrl::Ctrl, class: &str) -> Option<Vec<usize>> {
+    for (i, ch) in c.children.iter().enumerate() {
+        if ch.overload == class {
+            return Some(vec![i]);
+        }
+        if let Some(mut p) = path_of_overload(ch, class) {
+            p.insert(0, i);
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Pressing an envelope handle keeps the layer display's scale: the
+/// envelopes do not jump when the start marker is past the file's start.
+#[test]
+fn envelope_handle_press_keeps_the_display() {
+    use dreist_gui::app::MouseKind;
+    let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
+    ed.model.samples = Some(dreist_formats::model::samples_dir(&demo("Presets/Hollow.geist")));
+    ed.sync();
+    let wp = path_of_overload(&ed.app.root, "LayerWaveDisplay").expect("layer wave display");
+    let r = ed.app.ctrl(&wp).unwrap().rect;
+    let tip = |ed: &Editor, x: f32, y: f32| ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, x, y).filter(|t| t.contains("Envelope"));
+    let mut handles = Vec::new();
+    for yi in (0..r.h).step_by(2) {
+        for xi in (0..r.w).step_by(2) {
+            if let Some(t) = tip(&ed, xi as f32, yi as f32) {
+                handles.push((xi as f32, yi as f32, t));
+            }
+        }
+    }
+    let (x, y, t) = handles.iter().find(|(_, _, t)| t.starts_with("Amp Envelope")).cloned().expect("an amp envelope handle");
+    ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Down, x, y });
+    for (hx, hy, ht) in &handles {
+        assert_eq!(tip(&ed, *hx, *hy).as_ref(), Some(ht), "after pressing {t}, the handle at ({hx}, {hy}) moved");
+    }
+    ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
+}
