@@ -2768,6 +2768,49 @@ fn envelope_sliders_take_the_selected_sources_depth() {
     assert_eq!(m.value[2], 0.0);
 }
 
+/// [re:c4583c] [re:c9b4e9]: the layer panel's transmod controls show the
+/// selected layer's live values (−1 as 0); an unchanged value leaves the
+/// mark alone, and another pad's values are ignored.
+#[test]
+fn live_values_move_the_layer_panel_marks() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(k) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    let Some(cut) = ed.app.root.path_of("Cutoff") else { return };
+    let mut live = dreist_engine::livemod::LiveSnapshot { view: ed.live_view(), ..Default::default() };
+    live.layers[0][dreist_formats::LayerParam::AmpEnvAttack as usize] = 0.4;
+    ed.set_live(&live);
+    let mark = |ed: &Editor, p: &[usize]| ed.app.ctrl(p).unwrap().attr("modPosition").map(str::to_string);
+    assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
+    assert_eq!(mark(&ed, &cut).as_deref(), Some("0"), "nothing played: 0");
+    // Another pad's snapshot leaves the marks.
+    let mut other = live.clone();
+    other.view.pad = 5;
+    other.layers[0][dreist_formats::LayerParam::AmpEnvAttack as usize] = 0.9;
+    ed.set_live(&other);
+    assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
+}
+
+/// [re:d45697] [re:37ad21]: a slot's knobs show the parameters the slot
+/// used; an S&H display keeps the pushed outputs.
+#[test]
+fn live_values_move_the_modulator_slots() {
+    let mut doc = project::new_document();
+    let mut m = dreist_formats::Node::new("Modulator", Some("Modulator0"));
+    m.set("Type", "SampleAndHold");
+    doc.children.push(m);
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(doc)) else { return };
+    ed.model.utility_tab = 1;
+    ed.sync();
+    let sp = ed.transmod.slots_path().map(<[usize]>::to_vec).expect("slots");
+    let k = ed.app.ctrl(&sp).and_then(|c| c.path_of("Control1")).map(|p| [sp.clone(), p].concat()).expect("slot 0's rate knob");
+    let mut live = dreist_engine::livemod::LiveSnapshot { view: ed.live_view(), ..Default::default() };
+    live.mod_params[0][1] = 0.3;
+    live.mod_out[0] = 0.8;
+    ed.set_live(&live);
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("modPosition"), Some("0.3"));
+}
+
 #[test]
 fn modulator_retrigger_flashes_its_source_button() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };

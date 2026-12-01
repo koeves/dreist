@@ -103,7 +103,15 @@ pub struct Transmod {
     /// A slot's Trigger button was clicked: slot and button path, for the
     /// editor to open the trigger panel.
     pub trigger_request: Option<(usize, Vec<usize>)>,
+    /// Per slot: the parameters its last block used ([re:d45697]; −1
+    /// before the engine reported any).
+    live_params: [[f32; dreist_engine::modulation::MAX_PARAMS]; SLOTS],
+    /// Per slot: the S&H / Maths output history, newest last ([re:37ad21]).
+    traces: Vec<Vec<f32>>,
 }
+
+/// The longest output history kept (wider than any display).
+const TRACE_LEN: usize = 1024;
 
 impl Transmod {
     /// The app's menu closed without a pick (Escape, a click elsewhere):
@@ -148,14 +156,30 @@ pub const MATH_OPS: [&str; 35] = [
 
 /// Items of a modulator's popup parameter ([re:a02600] ctor
 /// [re:6dc4e0], [re:62a206] ctor [re:de5717]: names camel-split; the
-/// Math inputs list [re:56009e] 3..28).
-pub fn popup_items(t: ModulatorType, param: usize) -> Option<Vec<String>> {
+/// Math inputs list [re:56009e] 3..28). A modulator slot's source names
+/// the slot's modulator first, "<type> (<source> )" ([re:ee7fd1]);
+/// `slots` gives each slot's type.
+pub fn popup_items(t: ModulatorType, param: usize, slots: &[Option<ModulatorType>]) -> Option<Vec<String>> {
     match (t, param) {
         (ModulatorType::LFO, 2) => Some(LFO_SHAPES.iter().map(|s| camel_words(s)).collect()),
         (ModulatorType::Maths, 0) => Some(MATH_OPS.iter().map(|s| camel_words(s)).collect()),
-        (ModulatorType::Maths, 1 | 2) => Some(TransmodSource::ALL[3..].iter().map(|s| camel_words(s.name())).collect()),
+        (ModulatorType::Maths, 1 | 2) => Some(
+            TransmodSource::ALL[3..]
+                .iter()
+                .enumerate()
+                .map(|(i, s)| match (3 + i).checked_sub(5).and_then(|k| slots.get(k)).copied().flatten() {
+                    Some(m) => format!("{} ({} )", camel_words(m.name()), camel_words(s.name())),
+                    None => camel_words(s.name()),
+                })
+                .collect(),
+        ),
         _ => None,
     }
+}
+
+/// Each slot's modulator type.
+fn slot_types(model: &Model) -> Vec<Option<ModulatorType>> {
+    (0..SLOTS).map(|s| modulator(model, s).and_then(|n| n.attr("Type")).and_then(ModulatorType::from_name)).collect()
 }
 
 /// [re:f2e743]: popup selection is
@@ -222,6 +246,60 @@ impl Transmod {
 
     /// The modulator slots' scroll view (what the mini sequencers' steps
     /// repaint).
+    /// One tick of the engine's live modulator values: the S&H and Maths
+    /// displays push the slot's output ([re:37ad21]), the other displays
+    /// redraw from the parameters the slot used when one moves by 1e−6
+    /// ([re:057d77]), and each slot's knobs show those parameters as their
+    /// modulation mark ([re:d45697], the base value before any). Returns the
+    /// controls to repaint.
+    pub fn set_live(&mut self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+        let mut dirty = vec![false; SLOTS];
+        for slot in 0..SLOTS {
+            let kind = modulator(model, slot).and_then(|n| n.attr("Type")).and_then(ModulatorType::from_name);
+            let new = live.mod_params[slot];
+            match kind {
+                Some(ModulatorType::SampleAndHold | ModulatorType::Maths) => {
+                    let t = &mut self.traces[slot];
+                    if t.len() == TRACE_LEN {
+                        t.remove(0);
+                    }
+                    t.push(live.mod_out[slot]);
+                    dirty[slot] = true;
+                }
+                Some(_) => dirty[slot] = new.iter().zip(&self.live_params[slot]).any(|(a, b)| (a - b).abs() >= 1e-6),
+                None => self.traces[slot].clear(),
+            }
+            self.live_params[slot] = new;
+        }
+        let Some(sp) = self.scroller.clone() else { return Vec::new() };
+        let mut out = Vec::new();
+        // The displays to redraw.
+        fn displays(c: &Ctrl, path: &mut Vec<usize>, slots: &[bool], out: &mut Vec<Vec<usize>>) {
+            if c.overload == "TransmodDisplayPanel" && c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()).is_some_and(|s| slots.get(s).copied().unwrap_or(false)) {
+                out.push(path.clone());
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                displays(k, path, slots, out);
+                path.pop();
+            }
+        }
+        if let Some(c) = app.ctrl(&sp) {
+            displays(c, &mut sp.clone(), &dirty, &mut out);
+        }
+        // Knob marks: each slot panel's `Control<i>` shows parameter i.
+        let mut slot = None;
+        let params = self.live_params;
+        out.extend(crate::model::mark_under(app, &sp, &mut |c| {
+            if let Some(s) = c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()) {
+                slot = Some(s);
+            }
+            let i = c.name.strip_prefix("Control")?.parse::<usize>().ok()?;
+            params.get(slot?).and_then(|p| p.get(i)).map(|v| (*v, true))
+        }));
+        out
+    }
+
     pub fn slots_path(&self) -> Option<&[usize]> {
         self.scroller.as_deref()
     }
@@ -313,6 +391,8 @@ impl Transmod {
             src_confirm: None,
             rename: None,
             trigger_request: None,
+            live_params: [[-1.0; dreist_engine::modulation::MAX_PARAMS]; SLOTS],
+            traces: (0..SLOTS).map(|_| Vec::with_capacity(TRACE_LEN)).collect(),
         })
     }
 
@@ -409,6 +489,7 @@ impl Transmod {
         let Some(sp) = &self.scroller else { return };
         let Some(sc) = app.ctrl_mut(sp) else { return };
         let polar = crate::model::source_bipolar(model, source);
+        let types = slot_types(model);
         for c in &mut sc.children {
             let Some(slot) = c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()) else { continue };
             let Some(n) = modulator(model, slot) else { continue };
@@ -420,7 +501,7 @@ impl Transmod {
                 let base = n.f32(&format!("{pn}_ActualParameter")).unwrap_or(t.default_value(i)).clamp(0.0, 1.0);
                 let depth = if source == 0 { 0.0 } else { n.f32(&format!("{pn}_{}", src.name())).unwrap_or(0.0) };
                 if k.class == "CtrlPopupButton" {
-                    if let Some(items) = popup_items(t, i) {
+                    if let Some(items) = popup_items(t, i, &types) {
                         k.text = items[popup_index(base, items.len())].clone();
                     }
                 } else if k.class == "CtrlButton" {
@@ -566,9 +647,30 @@ impl Transmod {
         let Some(slot) = c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()) else { return true };
         let Some(n) = modulator(model, slot) else { return true };
         let Some(kind) = n.attr("Type").and_then(ModulatorType::from_name) else { return true };
-        let params: Vec<f32> = kind.params().iter().enumerate().map(|(i, name)| n.f32(&format!("{name}_ActualParameter")).unwrap_or(kind.default_value(i))).collect();
-        let Some(vals) = crate::transmodvis::modulator(kind, &params, w.max(1.0) as usize) else { return true };
         let line = s.colour(style, "colAltBorder", dreist_gui::Colour::WHITE);
+        // [re:37ad21]: S&H and Maths draw their output history, newest at the
+        // right (zeros before it).
+        if matches!(kind, ModulatorType::SampleAndHold | ModulatorType::Maths) {
+            let cols = w.max(1.0) as usize;
+            let t = &self.traces[slot];
+            let take = t.len().min(cols);
+            let vals: Vec<f32> = std::iter::repeat_n(0.0, cols - take).chain(t[t.len() - take..].iter().copied()).collect();
+            let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(x, v)| (x as f32, 3.0 + (h - 6.0) * (1.0 - v.clamp(0.0, 1.0)))).collect();
+            for w2 in pts.windows(2) {
+                p.line(w2[0].0, w2[0].1, w2[1].0, w2[1].1, line, 2.0);
+            }
+            return true;
+        }
+        // [re:057d77]: the shape from the parameters the slot last used,
+        // else the stored ones.
+        let live = &self.live_params[slot];
+        let params: Vec<f32> = kind
+            .params()
+            .iter()
+            .enumerate()
+            .map(|(i, name)| live.get(i).copied().filter(|v| *v >= 0.0).unwrap_or_else(|| n.f32(&format!("{name}_ActualParameter")).unwrap_or(kind.default_value(i))))
+            .collect();
+        let Some(vals) = crate::transmodvis::modulator(kind, &params, w.max(1.0) as usize) else { return true };
         let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(x, v)| (x as f32, 3.0 + (h - 6.0) * (1.0 - v.clamp(0.0, 1.0)))).collect();
         for w2 in pts.windows(2) {
             p.line(w2[0].0, w2[0].1, w2[1].0, w2[1].1, line, 2.0);
@@ -799,7 +901,7 @@ impl Transmod {
                 if let (Some(slot), Some(i)) = (Self::slot_of(app, path), name.strip_prefix("Control").and_then(|v| v.parse::<usize>().ok())) {
                     let Some(n) = modulator(model, slot) else { return true };
                     let Some(t) = n.attr("Type").and_then(ModulatorType::from_name) else { return true };
-                    let Some(items) = popup_items(t, i) else { return true };
+                    let Some(items) = popup_items(t, i, &slot_types(model)) else { return true };
                     let base = t.params().get(i).and_then(|pn| n.f32(&format!("{pn}_ActualParameter"))).unwrap_or(t.default_value(i));
                     let count = items.len();
                     app.open_menu(path, items, Some(popup_index(base, count)));
@@ -970,12 +1072,16 @@ mod tests {
     #[test]
     fn popups() {
         use dreist_formats::ModulatorType;
-        let shapes = super::popup_items(ModulatorType::LFO, 2).unwrap();
+        let shapes = super::popup_items(ModulatorType::LFO, 2, &[]).unwrap();
         assert_eq!(shapes[3], "Saw Up");
-        let src = super::popup_items(ModulatorType::Maths, 1).unwrap();
+        let src = super::popup_items(ModulatorType::Maths, 1, &[]).unwrap();
         assert_eq!(src.len(), 26);
         assert_eq!(src[0], "Velocity");
-        assert_eq!(super::popup_items(ModulatorType::Maths, 0).unwrap().len(), 35);
+        assert_eq!(src[2], "Slot1");
+        assert_eq!(super::popup_items(ModulatorType::Maths, 0, &[]).unwrap().len(), 35);
+        // [re:ee7fd1]: a slot with a modulator names it.
+        let src = super::popup_items(ModulatorType::Maths, 2, &[Some(ModulatorType::MorphingLFO), None, Some(ModulatorType::SampleAndHold)]).unwrap();
+        assert_eq!((src[2].as_str(), src[3].as_str(), src[4].as_str()), ("Morphing LFO (Slot1 )", "Slot2", "Sample And Hold (Slot3 )"));
         // Engine reads round(v·8) for the shape; the GUI index round-trips.
         for i in 0..9 {
             let v = i as f32 / 8.0;
