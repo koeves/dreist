@@ -88,8 +88,8 @@ COLOURS = [
     ("WaveMarker", rgb(WAVE_MARKER)),
     ("WaveLoopMarker", rgb(WAVE_ACCENT)),
     ("WaveEnvelope", rgb(WAVE_ACCENT)),
-    # The envelope fill: the active button blue, light enough for the wave.
-    ("WaveEnvelopeFill", ("EditorAltBrightest", "alpha=0.4")),
+    # The envelope fill: the original's blue, stronger than its 0.2.
+    ("WaveEnvelopeFill", ("WaveEnvelope", "alpha=0.35")),
     # Translucent variants.
     ("PanelDarkestAlpha075", ("PanelDarkest", "alpha=0.75")),
     ("PanelDarkAlpha07", ("PanelDark", "alpha=0.7")),
