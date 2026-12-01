@@ -883,7 +883,7 @@ fn dismissed_menu_does_not_take_the_next_pick() {
 fn pattern_export_renders_the_engine_pattern() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     ed.patmenu.export = true;
-    ed.handle(&UiEvent::Wheel { path: vec![], overload: String::new(), dy: 0.0 });
+    ed.handle(&UiEvent::Wheel { path: vec![], overload: String::new(), dy: 0.0, dx: 0.0 });
     let cmds = ed.take_commands();
     assert!(cmds.iter().any(|c| matches!(c, Command::Play(false))));
     let e = ed.model.engine;
@@ -3516,6 +3516,34 @@ pub(crate) fn preview_files(name: &str) -> std::path::PathBuf {
         dreist_engine::write_wav(&dir.join(f), 44100, &v, &v).unwrap();
     }
     dir
+}
+
+#[test]
+fn browser_long_names_scroll_sideways() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-hscroll-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.wav", "a very long sample name ".repeat(8))), b"").unwrap();
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let _ = ed.render_frame(1.0);
+    let side = |ed: &mut Editor, dy: f32, dx: f32| {
+        ed.handle(&UiEvent::Wheel { path: list.clone(), overload: "BrowserFileList".into(), dy, dx });
+        ed.browser.as_ref().unwrap().hscroll()
+    };
+    // A plain wheel scrolls rows only; a sideways one brings the name's
+    // end into view and stops there.
+    assert_eq!(side(&mut ed, -1.0, 0.0), 0.0);
+    let x = side(&mut ed, -2.0, -2.0);
+    assert!(x > 0.0);
+    let end = side(&mut ed, -1000.0, -1000.0);
+    assert!(end > x && end < 2000.0, "{end}");
+    assert_eq!(side(&mut ed, 1000.0, 1000.0), 0.0);
+    // A new folder starts at the left.
+    side(&mut ed, -2.0, -2.0);
+    ed.browser.as_mut().unwrap().browse(std::env::temp_dir());
+    assert_eq!(ed.browser.as_ref().unwrap().hscroll(), 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
