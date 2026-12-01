@@ -156,14 +156,30 @@ pub const MATH_OPS: [&str; 35] = [
 
 /// Items of a modulator's popup parameter ([re:a02600] ctor
 /// [re:6dc4e0], [re:62a206] ctor [re:de5717]: names camel-split; the
-/// Math inputs list [re:56009e] 3..28).
-pub fn popup_items(t: ModulatorType, param: usize) -> Option<Vec<String>> {
+/// Math inputs list [re:56009e] 3..28). A modulator slot's source names
+/// the slot's modulator first, "<type> (<source> )" ([re:ee7fd1]);
+/// `slots` gives each slot's type.
+pub fn popup_items(t: ModulatorType, param: usize, slots: &[Option<ModulatorType>]) -> Option<Vec<String>> {
     match (t, param) {
         (ModulatorType::LFO, 2) => Some(LFO_SHAPES.iter().map(|s| camel_words(s)).collect()),
         (ModulatorType::Maths, 0) => Some(MATH_OPS.iter().map(|s| camel_words(s)).collect()),
-        (ModulatorType::Maths, 1 | 2) => Some(TransmodSource::ALL[3..].iter().map(|s| camel_words(s.name())).collect()),
+        (ModulatorType::Maths, 1 | 2) => Some(
+            TransmodSource::ALL[3..]
+                .iter()
+                .enumerate()
+                .map(|(i, s)| match (3 + i).checked_sub(5).and_then(|k| slots.get(k)).copied().flatten() {
+                    Some(m) => format!("{} ({} )", camel_words(m.name()), camel_words(s.name())),
+                    None => camel_words(s.name()),
+                })
+                .collect(),
+        ),
         _ => None,
     }
+}
+
+/// Each slot's modulator type.
+fn slot_types(model: &Model) -> Vec<Option<ModulatorType>> {
+    (0..SLOTS).map(|s| modulator(model, s).and_then(|n| n.attr("Type")).and_then(ModulatorType::from_name)).collect()
 }
 
 /// [re:f2e743]: popup selection is
@@ -473,6 +489,7 @@ impl Transmod {
         let Some(sp) = &self.scroller else { return };
         let Some(sc) = app.ctrl_mut(sp) else { return };
         let polar = crate::model::source_bipolar(model, source);
+        let types = slot_types(model);
         for c in &mut sc.children {
             let Some(slot) = c.attr("modSlot").and_then(|v| v.parse::<usize>().ok()) else { continue };
             let Some(n) = modulator(model, slot) else { continue };
@@ -484,7 +501,7 @@ impl Transmod {
                 let base = n.f32(&format!("{pn}_ActualParameter")).unwrap_or(t.default_value(i)).clamp(0.0, 1.0);
                 let depth = if source == 0 { 0.0 } else { n.f32(&format!("{pn}_{}", src.name())).unwrap_or(0.0) };
                 if k.class == "CtrlPopupButton" {
-                    if let Some(items) = popup_items(t, i) {
+                    if let Some(items) = popup_items(t, i, &types) {
                         k.text = items[popup_index(base, items.len())].clone();
                     }
                 } else if k.class == "CtrlButton" {
@@ -884,7 +901,7 @@ impl Transmod {
                 if let (Some(slot), Some(i)) = (Self::slot_of(app, path), name.strip_prefix("Control").and_then(|v| v.parse::<usize>().ok())) {
                     let Some(n) = modulator(model, slot) else { return true };
                     let Some(t) = n.attr("Type").and_then(ModulatorType::from_name) else { return true };
-                    let Some(items) = popup_items(t, i) else { return true };
+                    let Some(items) = popup_items(t, i, &slot_types(model)) else { return true };
                     let base = t.params().get(i).and_then(|pn| n.f32(&format!("{pn}_ActualParameter"))).unwrap_or(t.default_value(i));
                     let count = items.len();
                     app.open_menu(path, items, Some(popup_index(base, count)));
@@ -1055,12 +1072,16 @@ mod tests {
     #[test]
     fn popups() {
         use dreist_formats::ModulatorType;
-        let shapes = super::popup_items(ModulatorType::LFO, 2).unwrap();
+        let shapes = super::popup_items(ModulatorType::LFO, 2, &[]).unwrap();
         assert_eq!(shapes[3], "Saw Up");
-        let src = super::popup_items(ModulatorType::Maths, 1).unwrap();
+        let src = super::popup_items(ModulatorType::Maths, 1, &[]).unwrap();
         assert_eq!(src.len(), 26);
         assert_eq!(src[0], "Velocity");
-        assert_eq!(super::popup_items(ModulatorType::Maths, 0).unwrap().len(), 35);
+        assert_eq!(src[2], "Slot1");
+        assert_eq!(super::popup_items(ModulatorType::Maths, 0, &[]).unwrap().len(), 35);
+        // [re:ee7fd1]: a slot with a modulator names it.
+        let src = super::popup_items(ModulatorType::Maths, 2, &[Some(ModulatorType::MorphingLFO), None, Some(ModulatorType::SampleAndHold)]).unwrap();
+        assert_eq!((src[2].as_str(), src[3].as_str(), src[4].as_str()), ("Morphing LFO (Slot1 )", "Slot2", "Sample And Hold (Slot3 )"));
         // Engine reads round(v·8) for the shape; the GUI index round-trips.
         for i in 0..9 {
             let v = i as f32 / 8.0;
