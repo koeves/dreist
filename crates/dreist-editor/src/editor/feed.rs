@@ -18,6 +18,7 @@ impl Editor {
     /// only those that moved ([re:c9b4e9]).
     pub fn set_live(&mut self, live: &dreist_engine::livemod::LiveSnapshot) {
         let mut moved = self.inspector.live_marks(&mut self.app, &self.model, live);
+        moved.extend(self.transmod.set_live(&mut self.app, &self.model, live));
         for m in &self.mixers {
             moved.extend(m.live_marks(&mut self.app, &self.model, live));
         }

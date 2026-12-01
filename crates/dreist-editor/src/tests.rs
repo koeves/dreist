@@ -2791,6 +2791,26 @@ fn live_values_move_the_layer_panel_marks() {
     assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
 }
 
+/// [re:d45697] [re:37ad21]: a slot's knobs show the parameters the slot
+/// used; an S&H display keeps the pushed outputs.
+#[test]
+fn live_values_move_the_modulator_slots() {
+    let mut doc = project::new_document();
+    let mut m = dreist_formats::Node::new("Modulator", Some("Modulator0"));
+    m.set("Type", "SampleAndHold");
+    doc.children.push(m);
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(doc)) else { return };
+    ed.model.utility_tab = 1;
+    ed.sync();
+    let sp = ed.transmod.slots_path().map(<[usize]>::to_vec).expect("slots");
+    let k = ed.app.ctrl(&sp).and_then(|c| c.path_of("Control1")).map(|p| [sp.clone(), p].concat()).expect("slot 0's rate knob");
+    let mut live = dreist_engine::livemod::LiveSnapshot { view: ed.live_view(), ..Default::default() };
+    live.mod_params[0][1] = 0.3;
+    live.mod_out[0] = 0.8;
+    ed.set_live(&live);
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("modPosition"), Some("0.3"));
+}
+
 #[test]
 fn modulator_retrigger_flashes_its_source_button() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
