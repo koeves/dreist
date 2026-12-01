@@ -1188,7 +1188,8 @@ impl Inspector {
                 let line_pts = poly.clone();
                 poly.push((poly.last().unwrap().0, y + ah));
                 poly.insert(0, (poly[0].0, y + ah));
-                p.fill_polygon(&poly, s.colour(WAVE_STYLE, "colEnvelopeBack", Colour::rgba(255, 192, 203, 255)).with_alpha(0.2));
+                // The fill colour carries its own alpha (the original: 0.2).
+                p.fill_polygon(&poly, s.colour(WAVE_STYLE, "colEnvelopeBack", Colour::rgba(255, 192, 203, 51)));
                 p.polyline(&line_pts, s.colour(WAVE_STYLE, "colEnvelopeLine", Colour::rgba(255, 192, 203, 255)), 1.0);
                 let geo = EnvGeo { w, y0: wy, h, v0, vl, span: frames, rate: pk.rate, start: m.start, end: m.end };
                 let grabbed = self.env_drag.filter(|d| d.0 == is_amp).map(|d| d.1);
