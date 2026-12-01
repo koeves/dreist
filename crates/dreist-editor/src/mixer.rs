@@ -123,6 +123,20 @@ pub struct Mixer {
     view_menu: bool,
 }
 
+impl Mixer {
+    /// The app's menu closed without a pick (Escape, a click elsewhere):
+    /// forget the menu kept open here, so a later pick in another menu is
+    /// not taken for it.
+    pub(crate) fn menu_dismissed(&mut self) {
+        self.output_menu = None;
+        self.route_all_menu = None;
+        self.view_menu = false;
+        if let Some(fx) = self.fx.as_mut() {
+            fx.menu_dismissed();
+        }
+    }
+}
+
 const TITLE: &str = "MixerChannelEditTitleStyle";
 const TITLE_SELECTED: &str = "MixerChannelEditTitleSelectedStyle";
 const TITLE_SUB: &str = "MixerChannelEditTitleSubSelStyle";
@@ -498,6 +512,39 @@ impl Mixer {
             Channel::Pad(k) => model.pad_name(e, k).unwrap_or_else(|| format!("Pad {}", k + 1)),
             Channel::Layer(k) => model.layer_name(e, model.pad[e], k).unwrap_or_else(|| format!("Layer {}", k + 1)),
         }
+    }
+
+    /// [re:cd91fd]: the strips' gain, pan, pitch and send controls show the
+    /// strips' live values (their base value before anything played), and
+    /// the page's effect chain its own. Returns the moved marks.
+    pub(crate) fn live_marks(&self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+        let e = model.engine;
+        let mut out = self.fx.as_ref().map(|f| f.live_marks(app, live)).unwrap_or_default();
+        let Some(sp) = self.scroller.clone() else { return out };
+        let strips: Vec<Option<[f32; dreist_engine::livemod::STRIP]>> = self
+            .shown
+            .iter()
+            .map(|ch| match ch {
+                Channel::Engine(k) => live.engine_strips.get(*k).copied(),
+                Channel::Pad(k) if live.view.engine == e => live.pad_strips.get(*k).copied(),
+                Channel::Layer(k) if live.view.engine == e && live.view.pad == model.pad[e] => live.layer_strips.get(*k).copied(),
+                _ => None,
+            })
+            .collect();
+        for (i, vals) in strips.into_iter().enumerate() {
+            let Some(vals) = vals else { continue };
+            let strip = [sp.clone(), vec![i]].concat();
+            out.extend(crate::model::mark_under(app, &strip, &mut |c| {
+                let k = match c.name.as_str() {
+                    "GainSlider" => 0,
+                    "PanKnob" => 1,
+                    "Pitch" => 2,
+                    n => 3 + n.strip_prefix("SendKnob")?.parse::<usize>().ok().filter(|k| *k < 4)?,
+                };
+                Some((vals[k], true))
+            }));
+        }
+        out
     }
 
     /// The control at `path` belongs to an effect in this mixer's chain.

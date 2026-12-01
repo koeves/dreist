@@ -25,6 +25,7 @@ impl WindowApp for Hosted {
         }
     }
     fn frame(&mut self) {
+        self.0.poll_waveforms();
         let cmds = self.0.take_commands();
         (self.1)(&mut self.0, cmds);
     }
@@ -115,7 +116,7 @@ pub fn native_dialogs() -> crate::DialogFn {
             rfd::FileDialog::new().set_title("Please choose a location to export to").set_directory(start_dir(desktop)).pick_folder()
         }
         crate::Dialog::ChooseDocuments(start) => rfd::FileDialog::new().set_title(crate::modal::DOCS_BROWSE_TITLE).set_directory(start_dir(start)).pick_folder(),
-        crate::Dialog::LocateFile => rfd::FileDialog::new().add_filter("Audio", &["wav", "aif", "aiff"]).pick_file(),
+        crate::Dialog::LocateFile => rfd::FileDialog::new().add_filter("Audio", &dreist_engine::audio::EXTENSIONS).pick_file(),
         crate::Dialog::SaveSwingTemplate => {
             let mut d = rfd::FileDialog::new().set_title("Please select the location to save to").add_filter("Swing template files", &["swingtemplate"]).set_file_name("Groove.swingtemplate");
             if let Some(u) = crate::swing::user_dir() {
@@ -131,6 +132,7 @@ pub fn open_blocking(mut ed: Editor, mut on_commands: impl FnMut(Vec<Command>) +
     if ed.dialogs.is_none() {
         ed.dialogs = Some(native_dialogs());
     }
+    ed.decode_waveforms_in_background();
     dreist_gui::window::open_blocking(
         Hosted(
             ed,
@@ -150,6 +152,7 @@ pub fn open_parented<P: dreist_gui::window::RawHandle>(parent: &P, mut ed: Edito
     if ed.dialogs.is_none() {
         ed.dialogs = Some(native_dialogs());
     }
+    ed.decode_waveforms_in_background();
     dreist_gui::window::open_parented_scaled(parent, Hosted(ed, link), scale)
 }
 

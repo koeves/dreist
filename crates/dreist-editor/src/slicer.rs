@@ -121,6 +121,16 @@ pub struct Slicer {
     pub drag_slice: Option<(u32, u32, usize)>,
 }
 
+impl Slicer {
+    /// The app's menu closed without a pick (Escape, a click elsewhere):
+    /// forget the menu kept open here, so a later pick in another menu is
+    /// not taken for it.
+    pub(crate) fn menu_dismissed(&mut self) {
+        self.slice_menu = None;
+        self.timeline_menu = None;
+    }
+}
+
 /// What the slicer's undo restores.
 #[derive(Clone, PartialEq)]
 struct SliceState {
@@ -473,7 +483,7 @@ impl Slicer {
         self.open && self.overlay.as_ref().is_some_and(|o| path.starts_with(o))
     }
 
-    fn rebuild(model: &Model, out: &mut Vec<Command>) {
+    fn rebuild(model: &mut Model, out: &mut Vec<Command>) {
         out.push(model.rebuild_command());
     }
 
