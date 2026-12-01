@@ -649,16 +649,15 @@ impl Transmod {
         let Some(kind) = n.attr("Type").and_then(ModulatorType::from_name) else { return true };
         let line = s.colour(style, "colAltBorder", dreist_gui::Colour::WHITE);
         // [re:37ad21]: S&H and Maths draw their output history, newest at the
-        // right (zeros before it).
+        // right (zeros before it). Both plots are one 2 px polyline, as the
+        // original's `CtrlPolyPlot::AddLine` ([re:057d77]).
         if matches!(kind, ModulatorType::SampleAndHold | ModulatorType::Maths) {
             let cols = w.max(1.0) as usize;
             let t = &self.traces[slot];
             let take = t.len().min(cols);
             let vals: Vec<f32> = std::iter::repeat_n(0.0, cols - take).chain(t[t.len() - take..].iter().copied()).collect();
             let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(x, v)| (x as f32, 3.0 + (h - 6.0) * (1.0 - v.clamp(0.0, 1.0)))).collect();
-            for w2 in pts.windows(2) {
-                p.line(w2[0].0, w2[0].1, w2[1].0, w2[1].1, line, 2.0);
-            }
+            p.polyline(&pts, line, 2.0);
             return true;
         }
         // [re:057d77]: the shape from the parameters the slot last used,
@@ -672,9 +671,7 @@ impl Transmod {
             .collect();
         let Some(vals) = crate::transmodvis::modulator(kind, &params, w.max(1.0) as usize) else { return true };
         let pts: Vec<(f32, f32)> = vals.iter().enumerate().map(|(x, v)| (x as f32, 3.0 + (h - 6.0) * (1.0 - v.clamp(0.0, 1.0)))).collect();
-        for w2 in pts.windows(2) {
-            p.line(w2[0].0, w2[0].1, w2[1].0, w2[1].1, line, 2.0);
-        }
+        p.polyline(&pts, line, 2.0);
         true
     }
 
