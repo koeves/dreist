@@ -4537,3 +4537,23 @@ fn sequencer_step_repaints_the_slots() {
     ed.set_seq_steps(steps);
     assert_eq!(ed.app.pending_damage().len(), n, "an unchanged step repaints nothing");
 }
+
+/// The browser's code-drawn lists, headings and path repaint whole when a
+/// repaint touches part of them after their drawing changed; the pattern
+/// grid repaints only its playhead columns.
+#[test]
+fn browser_lists_repaint_whole() {
+    let Ok(ed) = Editor::new(dreist_gui::skin::default_theme(), crate::model::Model::new(crate::project::new_document())) else { return };
+    let mut found = Vec::new();
+    fn walk(c: &dreist_gui::ctrl::Ctrl, found: &mut Vec<(String, bool)>) {
+        if matches!(c.overload.as_str(), "BrowserSourceList" | "BrowserFileList" | "BrowserFileHeadings" | "BrowserPathNavigator") || c.overload == "PatternGrid" {
+            found.push((c.overload.clone(), c.attr("optRepaintWhole") == Some("true")));
+        }
+        for k in &c.children {
+            walk(k, found);
+        }
+    }
+    walk(&ed.app.root, &mut found);
+    found.sort();
+    assert_eq!(found, [("BrowserFileHeadings", true), ("BrowserFileList", true), ("BrowserPathNavigator", true), ("BrowserSourceList", true), ("PatternGrid", false)].map(|(n, b)| (n.to_string(), b)));
+}
