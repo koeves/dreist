@@ -1064,20 +1064,16 @@ impl Inspector {
         // [re:fe47ed]: the display spans the file, or longer to fit the
         // shown envelopes, the waveform then ending before the right edge.
         let span = self.span(model, pk.frames as u32, pk.rate);
-        let n = pk.left().len();
         let cols = w as usize;
         let (v0, vl) = self.view;
-        let file_frac = span / pk.frames.max(1) as f32;
-        let frac_of = |x: f32| (v0 + x / w.max(1.0) * vl) * file_frac;
+        // Frame at column edge x, in f64: a long file has more frames than
+        // f32 resolves.
+        let frame_of = |x: f32| (v0 as f64 + x as f64 / w.max(1.0) as f64 * vl as f64) * span as f64;
         for x in 0..cols {
-            let fa = frac_of(x as f32);
-            let fb = frac_of(x as f32 + 1.0);
-            if fa >= 1.0 {
-                break;
-            }
-            let a = ((fa * n as f32) as usize).min(n - 1);
-            let b = ((fb * n as f32).ceil() as usize).max(a + 1).min(n);
-            let frame = (fa * pk.frames as f32) as u32;
+            let fa = frame_of(x as f32);
+            let fb = frame_of(x as f32 + 1.0);
+            let Some((lo, hi)) = pk.range(0, fa, fb) else { break };
+            let frame = fa as u32;
             let line = if frame < m.start || frame >= m.end {
                 disabled
             } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
@@ -1085,7 +1081,6 @@ impl Inspector {
             } else {
                 line
             };
-            let (lo, hi) = pk.left()[a..b].iter().fold((f32::MAX, f32::MIN), |(l0, h0), (l1, h1)| (l0.min(*l1), h0.max(*h1)));
             let y0 = wy + h / 2.0 - hi.clamp(-1.0, 1.0) * h / 2.0;
             let y1 = wy + h / 2.0 - lo.clamp(-1.0, 1.0) * h / 2.0;
             p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
