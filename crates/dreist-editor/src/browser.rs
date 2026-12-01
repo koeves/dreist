@@ -27,6 +27,9 @@ use crate::{EditorError, err};
 pub const CATEGORIES: [&str; 6] = ["Content", "Places", "Drives", "Favourites", "Searches", "Shortlists"];
 const SOURCE_ROW: f32 = 25.0;
 const FILE_ROW: f32 = 18.0;
+/// The file list's name text left edge and sideways scroll step (px).
+const NAME_X: f32 = 22.0;
+const FILE_HSTEP: f32 = 20.0;
 const ITEM_STYLE: &str = "BrowserListItemStyle";
 const SOURCE_STYLE: &str = "BrowserSourceListItemStyle";
 const LIST_STYLE: &str = "BrowserListViewStyle";
@@ -302,6 +305,11 @@ pub struct Browser {
     /// release unless it was dragged.
     collapse: Option<usize>,
     scroll: usize,
+    /// The file list's sideways offset (px), its last drawn width and the
+    /// widest name of the listing (measured when first drawn).
+    hscroll: std::cell::Cell<f32>,
+    list_w: std::cell::Cell<f32>,
+    name_w: std::cell::Cell<Option<f32>>,
     /// The source list's scroll offset and last drawn height (px).
     source_scroll: std::cell::Cell<f32>,
     source_view_h: std::cell::Cell<f32>,
@@ -992,6 +1000,9 @@ impl Browser {
             previews: Default::default(),
             collapse: None,
             scroll: 0,
+            hscroll: Default::default(),
+            list_w: Default::default(),
+            name_w: Default::default(),
             source_scroll: Default::default(),
             source_view_h: Default::default(),
             history: Vec::new(),
@@ -1099,6 +1110,7 @@ impl Browser {
     /// A new listing: filtered and ordered by the column headings.
     fn set_entries(&mut self, v: Vec<Entry>) {
         self.all = v;
+        self.hscroll.set(0.0);
         self.arrange();
     }
 
@@ -1109,6 +1121,7 @@ impl Browser {
         let mut v: Vec<Entry> = self.all.iter().filter(|e| self.view.shows(e)).cloned().collect();
         sort_entries(&mut v, self.view.sort, self.view.descending);
         self.entries = v;
+        self.name_w.set(None);
         self.selected = keep.and_then(|p| self.entries.iter().position(|e| e.path == p));
         self.multi.clear();
     }
@@ -1918,7 +1931,8 @@ impl Browser {
                 let w = app.ctrl(path).map(|c| c.rect.w as f32).unwrap_or(0.0);
                 match kind {
                     MouseKind::Down => {
-                        let Some(&(k, ..)) = self.view.columns(w).iter().find(|(_, cx, cw)| *x >= *cx && *x < cx + cw) else { return false };
+                        let x = x + self.hscroll.get();
+                        let Some(&(k, ..)) = self.view.columns(self.content_w(w)).iter().find(|(_, cx, cw)| x >= *cx && x < cx + cw) else { return false };
                         self.view.click(k);
                         self.view.save();
                         self.arrange();
@@ -1971,6 +1985,12 @@ impl Browser {
             UiEvent::Wheel { overload, dy, .. } if overload == "BrowserSourceList" => {
                 self.source_scroll.set(self.source_scroll.get() - dy * SOURCE_ROW);
                 self.clamp_source_scroll();
+                true
+            }
+            // A sideways swipe or shift + wheel scrolls long names into view.
+            UiEvent::Wheel { overload, dx, .. } if overload == "BrowserFileList" && *dx != 0.0 => {
+                self.hscroll.set(self.hscroll.get() - dx * FILE_HSTEP);
+                self.clamp_hscroll(self.list_w.get());
                 true
             }
             UiEvent::Wheel { overload, dy, .. } if overload == "BrowserFileList" => {
@@ -2236,6 +2256,11 @@ impl Browser {
                 // `optColourAlternate`: every other row in colAltFill.
                 let alt = s.bool(LIST_STYLE, "optColourAlternate", false).then(|| s.colour(LIST_STYLE, "colAltFill", Colour::WHITE));
                 let rows = (h / FILE_ROW) as usize + 1;
+                self.measure_names(p, &font);
+                self.list_w.set(w);
+                let off = self.clamp_hscroll(w);
+                let full = self.content_w(w);
+                let cols = self.view.columns(full);
                 for (k, en) in self.entries.iter().enumerate().skip(self.scroll).take(rows) {
                     let y = (k - self.scroll) as f32 * FILE_ROW;
                     let selected = if self.multi.is_empty() { self.selected == Some(k) } else { self.multi.contains(&k) };
@@ -2250,12 +2275,12 @@ impl Browser {
                         p.fill_rect(RectF::new(2.0, y + 2.0, (w - 4.0) * pr, FILE_ROW - 2.0), busy.with_alpha(0.6));
                     }
                     if en.dir {
-                        folder_icon(p, RectF::new(4.0, y + 2.0, 14.0, 14.0), text, paper);
+                        folder_icon(p, RectF::new(4.0 - off, y + 2.0, 14.0, 14.0), text, paper);
                     }
-                    let cols = self.view.columns(w);
                     let name_w = cols[0].2;
-                    p.text(RectF::new(22.0, y, name_w - 26.0, FILE_ROW), &en.name, text, &font, HAlign::Left, VAlign::Center);
+                    p.text(RectF::new(NAME_X - off, y, name_w - NAME_X - 4.0, FILE_ROW), &en.name, text, &font, HAlign::Left, VAlign::Center);
                     for &(k, cx, cw) in &cols[1..] {
+                        let cx = cx - off;
                         let t = if k == 1 {
                             type_text(en)
                         } else if en.dir {
@@ -2267,6 +2292,13 @@ impl Browser {
                         p.text(RectF::new(cx + 4.0, y, cw - 8.0, FILE_ROW), &t, text, &font, align, VAlign::Center);
                     }
                 }
+                // A sideways thumb while the names overflow (ScrollbarStyle).
+                if full > w && w > 0.0 {
+                    let tw = (w * w / full).max(8.0);
+                    let tx = off / (full - w) * (w - tw);
+                    let col = s.colour("ScrollbarStyle", "colAltFill", text);
+                    p.fill_rounded(RectF::new(tx + 1.0, h - 9.0, tw - 2.0, 7.0), 3.0, [true; 4], col);
+                }
                 true
             }
             "BrowserFileHeadings" => {
@@ -2277,11 +2309,14 @@ impl Browser {
                 let text = s.colour(st, "colText", Colour::BLACK);
                 let font = s.font(ITEM_STYLE);
                 p.line(0.0, h - 0.5, w, h - 0.5, border, 1.0);
-                for (k, cx, cw) in self.view.columns(w) {
+                self.measure_names(p, &font);
+                let off = self.hscroll.get();
+                for (k, cx, cw) in self.view.columns(self.content_w(w)) {
+                    let cx = cx - off;
                     if cx > 0.0 {
                         p.line(cx + 0.5, 0.0, cx + 0.5, h, border, 1.0);
                     }
-                    let left = if k == 0 { 22.0 } else { 4.0 };
+                    let left = if k == 0 { NAME_X } else { 4.0 };
                     p.text(RectF::new(cx + left, 0.0, (cw - left - 14.0).max(0.0), h), SORT_COLUMNS[k], text, &font, HAlign::Left, VAlign::Center);
                     if self.view.sort == k {
                         // Sort direction at the right: down for A to Z.
@@ -2366,6 +2401,39 @@ impl Browser {
     /// Source list scroll offset (px).
     pub fn source_scroll(&self) -> f32 {
         self.source_scroll.get()
+    }
+
+    /// Measure the listing's widest name once (the sideways extent).
+    fn measure_names(&self, p: &mut Painter, font: &dreist_gui::style::FontSpec) {
+        if self.name_w.get().is_none() {
+            let w = self.entries.iter().map(|e| p.fonts.measure(font, &e.name).0).fold(0.0, f32::max);
+            self.name_w.set(Some(w));
+        }
+    }
+
+    /// The file list's full width for a view `w` wide: the widest name
+    /// and the shown columns, at least `w`.
+    fn content_w(&self, w: f32) -> f32 {
+        let mut full = NAME_X + self.name_w.get().unwrap_or(0.0) + 8.0;
+        if self.view.type_column {
+            full += TYPE_W;
+        }
+        if self.view.size_column {
+            full += SIZE_W;
+        }
+        full.max(w)
+    }
+
+    /// Keep the sideways offset within the names for a view `w` wide.
+    fn clamp_hscroll(&self, w: f32) -> f32 {
+        let v = self.hscroll.get().clamp(0.0, (self.content_w(w) - w).max(0.0));
+        self.hscroll.set(v);
+        v
+    }
+
+    /// File list sideways offset (px).
+    pub fn hscroll(&self) -> f32 {
+        self.hscroll.get()
     }
 
     /// Mouse wheel / scroll support for the file list.
