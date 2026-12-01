@@ -360,7 +360,7 @@ S("WaveDisplayStyle", kind="WaveDisplayStyle", enumDisabledDrawMode="NormalDrawi
   colFill="WaveFill", colAltFill="WaveAltFill", colTimelineBackground="WaveLine", colTimelineText="WaveLight",
   colTimelineMarkers="WaveLight", colCenterLine="WaveLine", colLine="WaveLine", colLineDisabled="WaveLineDisabled", colLineLooping="WaveLineLooping",
   colStartMarker="WaveMarker", colEndMarker="WaveMarker", colLoopStartMarker="WaveLoopMarker", colLoopEndMarker="WaveLoopMarker",
-  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="WaveEnvelope", colEnvelopeLine="WaveEnvelope",
+  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="EditorAltBrightestAlpha05", colEnvelopeLine="WaveEnvelope",
   colEnvelopeGrab="WaveEnvelope")
 S("WaveDisplayZoomSliderStyle", "ScrollbarStyle", colFill="EditorMedium", colBorder="Transparent")
 S("WaveDisplayZoomSliderWaveStyle", "WaveDisplayStyle", "WaveDisplayStyle", colLine="WaveLight")
