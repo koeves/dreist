@@ -967,6 +967,14 @@ impl Browser {
         if let Some(b) = host.find_mut("Browser") {
             skin.mount(b, "FileList.skin").map_err(err)?;
         }
+        // The code-drawn lists, headings and path change as a whole when
+        // the folder changes: a repaint touching part of one repaints all
+        // of it once its drawing changed (`optRepaintWhole`).
+        host.walk_mut(&mut |c| {
+            if matches!(c.overload.as_str(), "BrowserSourceList" | "BrowserFileList" | "BrowserFileHeadings" | "BrowserPathNavigator") {
+                c.set_attr("optRepaintWhole", "true".into());
+            }
+        });
         let start = subdirs(&content_dir()).into_iter().next();
         let mut b = Browser {
             page: page.to_vec(),

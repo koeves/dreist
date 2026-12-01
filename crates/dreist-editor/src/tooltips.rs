@@ -102,8 +102,9 @@ impl Editor {
             let e = self.model.engine;
             let label = crate::transmod::camel_words(par.enum_name());
             if c.class == "CtrlButton" || c.class == "CtrlPopupButton" {
+                // The Algorithm and Type popups: the parameter and its pick.
                 if c.class == "CtrlPopupButton" {
-                    return None;
+                    return below(format!("{label}: {}", c.text));
                 }
                 // Conversion handler [re:fbe4f3].
                 if name == "TimestretchMode" {
@@ -115,7 +116,7 @@ impl Editor {
             let node = self.model.layer_node(e, self.model.pad[e], self.model.layer[e]);
             let s = src
                 .as_ref()
-                .filter(|_| c.class == "CtrlTransmodKnob")
+                .filter(|_| matches!(c.class.as_str(), "CtrlTransmodKnob" | "CtrlTransmodSlider"))
                 .map(|(l, s)| (l.as_str(), node.and_then(|n| dreist_engine::engine::doc::attr_name(par.name(), *s).and_then(|a| n.f32(&a))).unwrap_or(0.0)));
             return below(transmod_text(Conv::layer(par, predelay_ms), &label, v, s));
         }
