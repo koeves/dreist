@@ -38,6 +38,21 @@ Download the archive for your system from the [latest release](https://github.co
 | Windows | 10+, x64 | `Dreist-<tag>-Windows.zip` |
 | Linux | x86_64, glibc 2.39+, X11 or XWayland | `Dreist-<tag>-Linux.tar.gz` |
 
+### Package managers
+
+- **Homebrew** (macOS): installs the app, VST3 and CLAP for your user.
+- **apt** (Debian, Ubuntu): installs for all users; updates come with `apt upgrade`.
+
+```bash
+brew install --cask koeves/tap/dreist
+```
+
+```bash
+sudo curl -fsSL https://koeves.github.io/apt/key.asc -o /etc/apt/keyrings/koeves.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/koeves.asc] https://koeves.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/koeves.list
+sudo apt update && sudo apt install dreist
+```
+
 ### macOS
 
 ```bash
