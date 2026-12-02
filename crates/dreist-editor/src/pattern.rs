@@ -2464,7 +2464,11 @@ impl PatternPanel {
         let e = model.engine;
         let pat = self.drawn_pattern(model);
         let lay = self.grid_layout(model, &pat, c);
-        let (w, h) = ((lay.step_range().end as f32 - lay.first_step as f32) * lay.step_w, c.rect.h as f32);
+        let w = (lay.step_range().end as f32 - lay.first_step as f32) * lay.step_w;
+        // The grid ends with its last row (or graph row); below it is
+        // empty, as below the track list.
+        let rows_end = (0..lay.tracks).map(|r| lay.row_y(r) + lay.row_h).chain(lay.graphs.iter().map(|g| g.y + g.h)).fold(0.0f32, f32::max);
+        let h = rows_end.min(c.rect.h as f32);
         let pink = Colour::rgba(255, 200, 200, 255);
         let fill = s.colour(BACK_STYLE, "colFill", pink);
         let alt = s.colour(BACK_STYLE, "colAltFill", pink);
@@ -2567,6 +2571,7 @@ impl PatternPanel {
         // Pattern power off.
         if !model.pattern_power(e) {
             let col = s.colour(BACK_STYLE, "colPowerOverlay", Colour::BLACK);
+            let h = c.rect.h as f32;
             p.fill_rect(RectF::new(0.0, 0.0, c.rect.w as f32, h), col.with_alpha(0.3));
             let font = s.font(BACK_STYLE);
             let text = s.colour(BACK_STYLE, "colText", Colour::BLACK);
