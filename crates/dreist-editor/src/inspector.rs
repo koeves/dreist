@@ -32,6 +32,13 @@ use crate::{EditorError, err};
 
 const WAVE_STYLE: &str = "WaveDisplayStyle";
 
+/// The layer panel's transmod controls: the curve knobs and the A / D / H
+/// / S / R sliders, which take the selected source's depth like the knobs
+/// ([re:654080] [re:e0f4a6]).
+fn is_transmod(c: &Ctrl) -> bool {
+    matches!(c.class.as_str(), "CtrlTransmodKnob" | "CtrlTransmodSlider")
+}
+
 /// The layer settings behind the LayerParams toggles: Reverse
 /// `IsReversed`, Phase `PhasePosition` < 0, Env Mode `EnvTracksPitch`,
 /// LayerMode `SynthesisMode` = VintageSampler.
@@ -181,6 +188,9 @@ pub struct Inspector {
     env_visible: (bool, bool),
     /// Envelope handle drag: (Amp?, handle 0..7).
     env_drag: Option<(bool, usize)>,
+    /// The selected layer's live loop start / end offsets ([re:9bdc60];
+    /// None before the engine reported them).
+    live_loop: Option<[f32; 2]>,
     /// The display span (frames) held while an envelope handle is dragged
     /// ([re:fe47ed]: set on the press, cleared on the release).
     span_freeze: Option<f32>,
@@ -233,6 +243,7 @@ impl Inspector {
                 env_visible: (true, true),
                 env_drag: None,
                 span_freeze: None,
+                live_loop: None,
                 timeline_beats: crate::timeline::beats_mode("PadEdit"),
                 timeline_menu: None,
             });
@@ -305,6 +316,7 @@ impl Inspector {
             },
             env_drag: None,
             span_freeze: None,
+            live_loop: None,
             timeline_beats: crate::timeline::beats_mode("PadEdit"),
             timeline_menu: None,
         })
@@ -471,6 +483,33 @@ impl Inspector {
         }
     }
 
+    /// [re:c4583c]: the layer panel's transmod knobs and sliders show the
+    /// selected layer's live values (−1, nothing played yet, as 0). Returns
+    /// the controls whose mark moved.
+    pub fn live_marks(&mut self, app: &mut App, model: &Model, live: &dreist_engine::livemod::LiveSnapshot) -> Vec<Vec<usize>> {
+        let e = model.engine;
+        let Some(pp) = self.params.clone() else { return Vec::new() };
+        if live.view.engine != e || live.view.pad != model.pad[e] {
+            return Vec::new();
+        }
+        let Some(vals) = live.layers.get(model.layer[e]) else { return Vec::new() };
+        let mut out = crate::model::mark_under(app, &pp, &mut |c| param_for_control(&c.name).and_then(|p| vals.get(p as usize)).map(|v| (*v, false)));
+        // [re:9bdc60]: the loop offset bars follow the live offsets.
+        let lp = [vals[LayerParam::SampleLoopStartPoint as usize], vals[LayerParam::SampleLoopEndPoint as usize]];
+        let lp = lp.iter().all(|v| *v >= 0.0).then_some(lp);
+        let moved = match (lp, self.live_loop) {
+            (Some(a), Some(b)) => a.iter().zip(&b).any(|(x, y)| (x - y).abs() >= 1e-6),
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if moved {
+            self.live_loop = lp;
+            if let Some(w) = self.host.as_ref().and_then(|h| app.ctrl(h).and_then(|c| c.path_of("WaveDisplay")).map(|p| [h.clone(), p].concat())) {
+                out.push(w);
+            }
+        }
+        out
+    }
+
     pub fn sync(&mut self, app: &mut App, model: &Model) {
         self.vsplit.sync(app, model);
         // [re:87b7a3]: a new layer / file gets the auto zoom
@@ -545,11 +584,7 @@ impl Inspector {
                         "CtrlTransmodKnob" | "CtrlTransmodSlider" => {
                             crate::model::mark_modulation(k, crate::model::modulation_mask(node, par.name()) != 0, polar);
                             let depth = src.attr(par.name()).and_then(|a| node.and_then(|n| n.f32(&a))).unwrap_or(0.0);
-                            if k.class == "CtrlTransmodKnob" {
-                                crate::model::bind_knob(k, source, base, depth);
-                            } else {
-                                k.value = base;
-                            }
+                            crate::model::bind_knob(k, source, base, depth);
                         }
                         "CtrlKnob" | "CtrlSlider" => k.value = base,
                         "CtrlButton" => k.on = base >= 0.5,
@@ -656,12 +691,11 @@ impl Inspector {
                     dreist_gui::app::MouseKind::Down => {
                         if let Some(hit) = env_hit(model, e, p, l, self.env_visible, &geo, *x, y) {
                             self.env_drag = Some(hit);
-                            // [re:fe47ed]: the span stays at least the
-                            // envelopes' end (not less the start marker)
-                            // until the release.
-                            let m = wave_markers(model, e, p, l, frames);
-                            let end = env_end_secs(rate, m.start, m.end, &layer_env_times(model, e, p, l, self.env_visible));
-                            self.span_freeze = Some(((end * rate as f64) as f32).max(frames as f32));
+                            // [re:fe47ed]: the span holds until the release
+                            // (it grows with the envelopes, never shrinks).
+                            // It starts at the span shown, so the press
+                            // leaves the display where it is.
+                            self.span_freeze = Some(span);
                             return true;
                         }
                     }
@@ -734,7 +768,7 @@ impl Inspector {
             }
             // [re:7197ba]: ZoomIn ×2 / ×0.5 about the
             // sample under the mouse (its fraction of the file).
-            UiEvent::Wheel { path, overload, dy } if overload == "LayerWaveDisplay" => {
+            UiEvent::Wheel { path, overload, dy, .. } if overload == "LayerWaveDisplay" => {
                 let Some(w) = app.ctrl(path).map(|c| c.rect.w as f32) else { return false };
                 let Some((_, frames)) = self.layer_frames(model) else { return false };
                 let frames = self.layer_rate(model).map_or(frames, |r| self.span(model, frames, r) as u32);
@@ -803,7 +837,7 @@ impl Inspector {
                 true
             }
             // Wheel [re:207f1c]: the thumb moves 5 px.
-            UiEvent::Wheel { path, overload, dy } if overload == "WaveDisplayZoomSlider" && app.ctrl(path).is_some_and(|c| c.attr("layerZoom").is_some()) => {
+            UiEvent::Wheel { path, overload, dy, .. } if overload == "WaveDisplayZoomSlider" && app.ctrl(path).is_some_and(|c| c.attr("layerZoom").is_some()) => {
                 let Some(tw) = app.ctrl(path).map(|c| c.rect.w as f32) else { return false };
                 self.view = crate::zoomslider::clamp((self.view.0 + (if *dy > 0.0 { 5.0 } else { -5.0 }) / tw.max(1.0), self.view.1));
                 self.remember_view();
@@ -815,7 +849,7 @@ impl Inspector {
                     return false;
                 }
                 let Some(par) = param_for_control(name) else { return false };
-                let is_tm = app.ctrl(path).is_some_and(|c| c.class == "CtrlTransmodKnob");
+                let is_tm = app.ctrl(path).is_some_and(is_transmod);
                 for (src, v) in crate::model::knob_edits(app.ctrl(path), if is_tm { model.source } else { 0 }, *value) {
                     out.push(msg(id::SET_LAYER_PARAMETER, &idx, &[par as u8 as f32, v, src as f32]));
                 }
@@ -904,7 +938,7 @@ impl Inspector {
                 .map(|_| crate::model::modulation_mask(model.pad_node(e, model.pad[e]), dreist_formats::PadParam::V2A.name()));
         }
         let c = app.ctrl(path)?;
-        if c.class != "CtrlTransmodKnob" {
+        if !is_transmod(c) {
             return None;
         }
         let par = param_for_control(&c.name)?;
@@ -939,7 +973,7 @@ impl Inspector {
     /// ([re:bed354]): 0x68 per source; port: the parameter's depth 0 for
     /// sources 1..=28.
     pub fn remove_modulation(&self, app: &App, model: &Model, path: &[usize]) -> Vec<Command> {
-        if !self.params.as_ref().is_some_and(|pp| path.starts_with(pp)) || !app.ctrl(path).is_some_and(|c| c.class == "CtrlTransmodKnob") {
+        if !self.params.as_ref().is_some_and(|pp| path.starts_with(pp)) || !app.ctrl(path).is_some_and(is_transmod) {
             return Vec::new();
         }
         let Some(par) = app.ctrl(path).and_then(|c| param_for_control(&c.name)) else { return Vec::new() };
@@ -1029,20 +1063,16 @@ impl Inspector {
         // [re:fe47ed]: the display spans the file, or longer to fit the
         // shown envelopes, the waveform then ending before the right edge.
         let span = self.span(model, pk.frames as u32, pk.rate);
-        let n = pk.left().len();
         let cols = w as usize;
         let (v0, vl) = self.view;
-        let file_frac = span / pk.frames.max(1) as f32;
-        let frac_of = |x: f32| (v0 + x / w.max(1.0) * vl) * file_frac;
+        // Frame at column edge x, in f64: a long file has more frames than
+        // f32 resolves.
+        let frame_of = |x: f32| (v0 as f64 + x as f64 / w.max(1.0) as f64 * vl as f64) * span as f64;
         for x in 0..cols {
-            let fa = frac_of(x as f32);
-            let fb = frac_of(x as f32 + 1.0);
-            if fa >= 1.0 {
-                break;
-            }
-            let a = ((fa * n as f32) as usize).min(n - 1);
-            let b = ((fb * n as f32).ceil() as usize).max(a + 1).min(n);
-            let frame = (fa * pk.frames as f32) as u32;
+            let fa = frame_of(x as f32);
+            let fb = frame_of(x as f32 + 1.0);
+            let Some((lo, hi)) = pk.range(0, fa, fb) else { break };
+            let frame = fa as u32;
             let line = if frame < m.start || frame >= m.end {
                 disabled
             } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
@@ -1050,7 +1080,6 @@ impl Inspector {
             } else {
                 line
             };
-            let (lo, hi) = pk.left()[a..b].iter().fold((f32::MAX, f32::MIN), |(l0, h0), (l1, h1)| (l0.min(*l1), h0.max(*h1)));
             let y0 = wy + h / 2.0 - hi.clamp(-1.0, 1.0) * h / 2.0;
             let y1 = wy + h / 2.0 - lo.clamp(-1.0, 1.0) * h / 2.0;
             p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
@@ -1084,6 +1113,55 @@ impl Inspector {
         if m.looping {
             marker(p, m.loop_start, s.colour(WAVE_STYLE, "colLoopStartMarker", purple));
             marker(p, m.loop_end.min(pk.frames as u32 - 1), s.colour(WAVE_STYLE, "colLoopEndMarker", purple));
+            // [re:9bdc60]: the crossfades as curves from the wave's foot
+            // to its centre line (the loop start marker's colour) and back
+            // (the loop end marker's), and the loop start / end offsets as
+            // 6 px bars at alpha 0.4 from each crossfade's end to where the
+            // (live) offset moves the loop point; a bar shows only with its
+            // crossfade.
+            let base = |p: LayerParam| model.layer_param(e, pad, l, p);
+            let node = model.layer_node(e, pad, l);
+            let reversed = node.is_some_and(|n| n.truthy("IsReversed"));
+            let alt = base(LayerParam::AltLoopMode) >= 0.5;
+            let view = (v0 * frames, (v0 + vl) * frames);
+            let fades = loop_fades(m.start as f32, m.loop_start as f32, m.loop_end as f32, base(LayerParam::XFadeLoopTime), alt, reversed, view);
+            let exponent = fade_exponent(base(LayerParam::XFadeLoopCurve));
+            let [ls_off, le_off] = self.live_loop.unwrap_or([base(LayerParam::SampleLoopStartPoint), base(LayerParam::SampleLoopEndPoint)]);
+            let x_of = |f: f32| (f / frames - v0) / vl * w;
+            let (mid, foot) = (wy + (h as i32 / 2) as f32, wy + h - 1.0);
+            let sides = [(ls_off, wy + 3.0, "colLoopStartMarker", true), (le_off, wy + h - 6.0, "colLoopEndMarker", false)];
+            for (k, (fade, (v, top, col, start_side))) in fades.into_iter().zip(sides).enumerate() {
+                let Some(f) = fade else { continue };
+                let c = s.colour(WAVE_STYLE, col, purple);
+                let (xa, xb) = (x_of(f.from), x_of(f.to));
+                let (ia, ib) = (xa as i32, xb as i32);
+                if ib - ia <= 0 {
+                    // No span: a straight line.
+                    if k == 0 {
+                        p.line(ia as f32, foot, xb, mid, c, 1.0);
+                    } else {
+                        p.line(xb, foot, xa, mid, c, 1.0);
+                    }
+                } else {
+                    let step = 1.0 / (ib - ia) as f32;
+                    let mut pb = dreist_gui::tiny_skia::PathBuilder::new();
+                    let mut t = 0.0f32;
+                    for x in ia..=ib {
+                        let y = fade_y(t, exponent, f.rising, mid, foot);
+                        if x == ia {
+                            pb.move_to(x as f32, y);
+                        } else {
+                            pb.line_to(x as f32, y);
+                        }
+                        t += step;
+                    }
+                    if let Some(path) = pb.finish() {
+                        p.stroke_path(&path, c, 1.0);
+                    }
+                }
+                let Some(to) = loop_offset_frame(v, m.start as f32, (m.end.max(1) - 1) as f32, m.loop_start as f32, m.loop_end as f32, start_side) else { continue };
+                p.line(xb, top, x_of(to), top, c.with_alpha(0.4), 6.0);
+            }
         }
         // [re:c29608]: Amp (top half when both
         // show) and Free envelopes over the waveform.
@@ -1109,7 +1187,8 @@ impl Inspector {
                 let line_pts = poly.clone();
                 poly.push((poly.last().unwrap().0, y + ah));
                 poly.insert(0, (poly[0].0, y + ah));
-                p.fill_polygon(&poly, s.colour(WAVE_STYLE, "colEnvelopeBack", Colour::rgba(255, 192, 203, 255)).with_alpha(0.2));
+                // The fill colour carries its own alpha (the original: 0.2).
+                p.fill_polygon(&poly, s.colour(WAVE_STYLE, "colEnvelopeBack", Colour::rgba(255, 192, 203, 51)));
                 p.polyline(&line_pts, s.colour(WAVE_STYLE, "colEnvelopeLine", Colour::rgba(255, 192, 203, 255)), 1.0);
                 let geo = EnvGeo { w, y0: wy, h, v0, vl, span: frames, rate: pk.rate, start: m.start, end: m.end };
                 let grabbed = self.env_drag.filter(|d| d.0 == is_amp).map(|d| d.1);
@@ -1131,6 +1210,73 @@ impl Inspector {
             }
         }
     }
+}
+
+/// [re:9bdc60]: one loop crossfade on the wave display, in frames, and
+/// whether it rises (from the foot to the centre line) or falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LoopFade {
+    from: f32,
+    to: f32,
+    rising: bool,
+}
+
+/// [re:9bdc60]: the loop start's and the loop end's crossfades. The time X
+/// is half the crossfade amount of the loop (loop start to the frame before
+/// the loop end), at most the frames before the loop start. Forward loops
+/// fade in before the loop start and out before the loop end, reversed ones
+/// after each; alternate loops fade around the loop end (around the loop
+/// start when reversed). Except for a plain forward loop, each shows only
+/// while its end is in the view (`view`, frames).
+fn loop_fades(start: f32, loop_start: f32, loop_end: f32, xfade: f32, alt: bool, reversed: bool, view: (f32, f32)) -> [Option<LoopFade>; 2] {
+    let (a, b) = (loop_start, loop_end - 1.0);
+    let x = (0.5 * xfade * (b - a)).min(a - start);
+    let f = |from: f32, to: f32, rising: bool| LoopFade { from, to, rising };
+    let fades = match (alt, reversed) {
+        (false, false) => return [Some(f(a - x, a, true)), Some(f(b - x, b, false))],
+        (false, true) => [f(a, a + x, true), f(b, b + x, false)],
+        (true, false) => [f(b, b + x, false), f(b - x, b, false)],
+        (true, true) => [f(a - x, a, true), f(a, a + x, false)],
+    };
+    fades.map(|fd| (view.0 <= fd.to && fd.to < view.1).then_some(fd))
+}
+
+/// [re:9bdc60]: the crossfade curve's exponent from XFadeLoopCurve: 1 at
+/// the centre (within 1e−6), c + 0.5 below, 4c − 1 above.
+fn fade_exponent(c: f32) -> f32 {
+    if (c - 0.5).abs() <= 1e-6 {
+        1.0
+    } else if c >= 0.5 {
+        c * 4.0 - 1.0
+    } else {
+        c + 0.5
+    }
+}
+
+/// A crossfade's height at `t` (0..1 across it): t^exponent of the way from
+/// the foot up to the centre line (rising) or down from it.
+fn fade_y(t: f32, exponent: f32, rising: bool, mid: f32, foot: f32) -> f32 {
+    let k = t.powf(exponent);
+    if rising { foot - k * (foot - mid) } else { mid + k * (foot - mid) }
+}
+
+/// [re:9bdc60]: where a loop start (`start_side`) or end offset `v` moves
+/// the loop point, in frames: d = 2v − 1, none when |d| < 1e−6; the start
+/// moves towards the end marker (d ≥ 0) or the start marker, the end towards
+/// the end marker or to 64 frames past the loop start, by |d|³ (from
+/// below, (1 − |d|)³ of the way back).
+fn loop_offset_frame(v: f32, start: f32, last: f32, loop_start: f32, loop_end: f32, start_side: bool) -> Option<f32> {
+    let d = v * 2.0 - 1.0;
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let (a, b, k) = match (start_side, d >= 0.0) {
+        (true, true) => (loop_start, last, d * d * d),
+        (true, false) => (start, loop_start, (1.0 - d.abs()).powi(3)),
+        (false, true) => (loop_end, last, d * d * d),
+        (false, false) => (loop_start + 64.0, loop_end, (1.0 - d.abs()).powi(3)),
+    };
+    Some((a + (b - a) * k).floor())
 }
 
 /// The wave display's mapping for the envelope handles.
@@ -1470,6 +1616,50 @@ mod tests {
         assert_eq!(display_span(frames, rate, 0, frames, &EnvTimes { one_shot: true, amp: None, free: None }, None), 10_000.0);
         // A drag holds the span.
         assert_eq!(display_span(frames, rate, 0, frames, &times(true, 0.0, 0.0, 0.0, 0.0), Some(17_000.0)), 17_000.0);
+    }
+
+    /// [re:9bdc60]: which side of the loop points the crossfades sit on.
+    #[test]
+    fn loop_fade_sides() {
+        let all = (0.0, 10_000.0);
+        let f = |from: f32, to: f32, rising: bool| Some(LoopFade { from, to, rising });
+        // X = min(0.5 · 0.5 · (799 − 200), 200 − 100) = 100.
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, false, all), [f(100.0, 200.0, true), f(699.0, 799.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, true, all), [f(200.0, 300.0, true), f(799.0, 899.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, true, false, all), [f(799.0, 899.0, false), f(699.0, 799.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, true, true, all), [f(100.0, 200.0, true), f(200.0, 300.0, false)]);
+        // Short fades: a quarter of the loop.
+        assert_eq!(loop_fades(0.0, 200.0, 801.0, 0.25, false, false, all)[0], f(125.0, 200.0, true));
+        // Out of view: only a plain forward loop keeps both.
+        let view = (0.0, 500.0);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, false, view), [f(100.0, 200.0, true), f(699.0, 799.0, false)]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, false, true, view), [f(200.0, 300.0, true), None]);
+        assert_eq!(loop_fades(100.0, 200.0, 800.0, 0.5, true, false, view), [None, None]);
+    }
+
+    #[test]
+    fn fade_curves() {
+        assert_eq!(fade_exponent(0.5), 1.0);
+        assert_eq!(fade_exponent(0.0), 0.5);
+        assert_eq!(fade_exponent(1.0), 3.0);
+        // Rising from the foot (100) to the centre (50), falling back.
+        assert_eq!(fade_y(0.0, 1.0, true, 50.0, 100.0), 100.0);
+        assert_eq!(fade_y(1.0, 1.0, true, 50.0, 100.0), 50.0);
+        assert_eq!(fade_y(0.5, 2.0, false, 50.0, 100.0), 62.5);
+    }
+
+    /// [re:9bdc60]: the loop offsets' cubic mapping.
+    #[test]
+    fn loop_offsets() {
+        // Centre: no bar.
+        assert_eq!(loop_offset_frame(0.5, 0.0, 999.0, 200.0, 600.0, true), None);
+        // Start offset full up: the last frame; half up: 1/8 of the way.
+        assert_eq!(loop_offset_frame(1.0, 0.0, 999.0, 200.0, 600.0, true), Some(999.0));
+        assert_eq!(loop_offset_frame(0.75, 0.0, 999.0, 200.0, 600.0, true), Some(200.0 + (799.0f32 * 0.125).floor()));
+        // Full down: the start marker; end offset full down: loop start + 64.
+        assert_eq!(loop_offset_frame(0.0, 100.0, 999.0, 200.0, 600.0, true), Some(100.0));
+        assert_eq!(loop_offset_frame(0.0, 100.0, 999.0, 200.0, 600.0, false), Some(264.0));
+        assert_eq!(loop_offset_frame(1.0, 100.0, 999.0, 200.0, 600.0, false), Some(999.0));
     }
 
     #[test]

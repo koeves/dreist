@@ -883,7 +883,7 @@ fn dismissed_menu_does_not_take_the_next_pick() {
 fn pattern_export_renders_the_engine_pattern() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     ed.patmenu.export = true;
-    ed.handle(&UiEvent::Wheel { path: vec![], overload: String::new(), dy: 0.0 });
+    ed.handle(&UiEvent::Wheel { path: vec![], overload: String::new(), dy: 0.0, dx: 0.0 });
     let cmds = ed.take_commands();
     assert!(cmds.iter().any(|c| matches!(c, Command::Play(false))));
     let e = ed.model.engine;
@@ -2729,6 +2729,89 @@ fn modulated_knob_centre_edits_the_base_and_ring_the_depth() {
 }
 
 #[test]
+fn envelope_sliders_take_the_selected_sources_depth() {
+    use dreist_gui::app::MouseButton;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.source = 5;
+    ed.sync();
+    let Some(k) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    assert_eq!(ed.app.ctrl(&k).unwrap().class, "CtrlTransmodSlider");
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("editingDepth"), Some("true"));
+    let (ox, oy) = ed.app.origin(&k);
+    let r = ed.app.ctrl(&k).unwrap().rect;
+    let drag = |ed: &mut Editor, x: f32, y: f32| {
+        ed.take_commands();
+        for e in ed.app.mouse_move(x, y) {
+            ed.handle(&e);
+        }
+        for e in ed.app.mouse_down(MouseButton::Left) {
+            ed.handle(&e);
+        }
+        for e in ed.app.mouse_move(x, y - 40.0) {
+            ed.handle(&e);
+        }
+        for e in ed.app.mouse_up(MouseButton::Left) {
+            ed.handle(&e);
+        }
+        ed.take_commands().into_iter().filter_map(|c| if let Command::Message(m) = c { Some(m) } else { None }).rfind(|m| m.kind == dreist_engine::binding::id::SET_LAYER_PARAMETER)
+    };
+    // The modulation strip (right edge): the depth for source 5.
+    let m = drag(&mut ed, (ox + r.w) as f32 - 1.0, (oy + r.h / 2) as f32).expect("depth edit");
+    assert_eq!(m.value[0], dreist_formats::LayerParam::AmpEnvAttack as u8 as f32);
+    assert_eq!(m.value[2], 5.0);
+    // With no source selected the slider edits the base.
+    ed.model.source = 0;
+    ed.sync();
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("editingDepth"), None);
+    std::thread::sleep(std::time::Duration::from_millis(410));
+    let m = drag(&mut ed, (ox + r.w / 2) as f32, (oy + r.h / 2) as f32).expect("base edit");
+    assert_eq!(m.value[2], 0.0);
+}
+
+/// [re:c4583c] [re:c9b4e9]: the layer panel's transmod controls show the
+/// selected layer's live values (−1 as 0); an unchanged value leaves the
+/// mark alone, and another pad's values are ignored.
+#[test]
+fn live_values_move_the_layer_panel_marks() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(k) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    let Some(cut) = ed.app.root.path_of("Cutoff") else { return };
+    let mut live = dreist_engine::livemod::LiveSnapshot { view: ed.live_view(), ..Default::default() };
+    live.layers[0][dreist_formats::LayerParam::AmpEnvAttack as usize] = 0.4;
+    ed.set_live(&live);
+    let mark = |ed: &Editor, p: &[usize]| ed.app.ctrl(p).unwrap().attr("modPosition").map(str::to_string);
+    assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
+    assert_eq!(mark(&ed, &cut).as_deref(), Some("0"), "nothing played: 0");
+    // Another pad's snapshot leaves the marks.
+    let mut other = live.clone();
+    other.view.pad = 5;
+    other.layers[0][dreist_formats::LayerParam::AmpEnvAttack as usize] = 0.9;
+    ed.set_live(&other);
+    assert_eq!(mark(&ed, &k).as_deref(), Some("0.4"));
+}
+
+/// [re:d45697] [re:37ad21]: a slot's knobs show the parameters the slot
+/// used; an S&H display keeps the pushed outputs.
+#[test]
+fn live_values_move_the_modulator_slots() {
+    let mut doc = project::new_document();
+    let mut m = dreist_formats::Node::new("Modulator", Some("Modulator0"));
+    m.set("Type", "SampleAndHold");
+    doc.children.push(m);
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(doc)) else { return };
+    ed.model.utility_tab = 1;
+    ed.sync();
+    let sp = ed.transmod.slots_path().map(<[usize]>::to_vec).expect("slots");
+    let k = ed.app.ctrl(&sp).and_then(|c| c.path_of("Control1")).map(|p| [sp.clone(), p].concat()).expect("slot 0's rate knob");
+    let mut live = dreist_engine::livemod::LiveSnapshot { view: ed.live_view(), ..Default::default() };
+    live.mod_params[0][1] = 0.3;
+    live.mod_out[0] = 0.8;
+    ed.set_live(&live);
+    assert_eq!(ed.app.ctrl(&k).unwrap().attr("modPosition"), Some("0.3"));
+}
+
+#[test]
 fn modulator_retrigger_flashes_its_source_button() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     let Some(f) = ed.app.root.path_of("FlashSrc5") else { return };
@@ -3433,6 +3516,34 @@ pub(crate) fn preview_files(name: &str) -> std::path::PathBuf {
         dreist_engine::write_wav(&dir.join(f), 44100, &v, &v).unwrap();
     }
     dir
+}
+
+#[test]
+fn browser_long_names_scroll_sideways() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-hscroll-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.wav", "a very long sample name ".repeat(8))), b"").unwrap();
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let _ = ed.render_frame(1.0);
+    let side = |ed: &mut Editor, dy: f32, dx: f32| {
+        ed.handle(&UiEvent::Wheel { path: list.clone(), overload: "BrowserFileList".into(), dy, dx });
+        ed.browser.as_ref().unwrap().hscroll()
+    };
+    // A plain wheel scrolls rows only; a sideways one brings the name's
+    // end into view and stops there.
+    assert_eq!(side(&mut ed, -1.0, 0.0), 0.0);
+    let x = side(&mut ed, -2.0, -2.0);
+    assert!(x > 0.0);
+    let end = side(&mut ed, -1000.0, -1000.0);
+    assert!(end > x && end < 2000.0, "{end}");
+    assert_eq!(side(&mut ed, 1000.0, 1000.0), 0.0);
+    // A new folder starts at the left.
+    side(&mut ed, -2.0, -2.0);
+    ed.browser.as_mut().unwrap().browse(std::env::temp_dir());
+    assert_eq!(ed.browser.as_ref().unwrap().hscroll(), 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -4436,4 +4547,82 @@ fn unsaved_project_finds_layer_samples() {
     assert!(crate::browser::load_sample_into_layer(&mut model, 0, 0, 0, &f));
     assert_eq!(model.layer_sample(0, 0, 0), Some(f));
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// A mini sequencer step change repaints the modulator slots (where the
+/// sequencers are drawn), not only the source selector.
+#[test]
+fn sequencer_step_repaints_the_slots() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let Some(slots) = ed.transmod.slots_path().map(<[usize]>::to_vec) else { return };
+    let want = ed.app.abs_rect(&slots);
+    ed.app.dirty = false;
+    let mut steps = [-1; 16];
+    steps[0] = 3;
+    ed.set_seq_steps(steps);
+    assert!(ed.app.pending_damage().contains(&want), "{:?} not in {:?}", want, ed.app.pending_damage());
+    let n = ed.app.pending_damage().len();
+    ed.set_seq_steps(steps);
+    assert_eq!(ed.app.pending_damage().len(), n, "an unchanged step repaints nothing");
+}
+
+/// The browser's code-drawn lists, headings and path repaint whole when a
+/// repaint touches part of them after their drawing changed; the pattern
+/// grid repaints only its playhead columns.
+#[test]
+fn browser_lists_repaint_whole() {
+    let Ok(ed) = Editor::new(dreist_gui::skin::default_theme(), crate::model::Model::new(crate::project::new_document())) else { return };
+    let mut found = Vec::new();
+    fn walk(c: &dreist_gui::ctrl::Ctrl, found: &mut Vec<(String, bool)>) {
+        if matches!(c.overload.as_str(), "BrowserSourceList" | "BrowserFileList" | "BrowserFileHeadings" | "BrowserPathNavigator") || c.overload == "PatternGrid" {
+            found.push((c.overload.clone(), c.attr("optRepaintWhole") == Some("true")));
+        }
+        for k in &c.children {
+            walk(k, found);
+        }
+    }
+    walk(&ed.app.root, &mut found);
+    found.sort();
+    assert_eq!(found, [("BrowserFileHeadings", true), ("BrowserFileList", true), ("BrowserPathNavigator", true), ("BrowserSourceList", true), ("PatternGrid", false)].map(|(n, b)| (n.to_string(), b)));
+}
+
+/// The path of the first control with this overload class.
+fn path_of_overload(c: &dreist_gui::ctrl::Ctrl, class: &str) -> Option<Vec<usize>> {
+    for (i, ch) in c.children.iter().enumerate() {
+        if ch.overload == class {
+            return Some(vec![i]);
+        }
+        if let Some(mut p) = path_of_overload(ch, class) {
+            p.insert(0, i);
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Pressing an envelope handle keeps the layer display's scale: the
+/// envelopes do not jump when the start marker is past the file's start.
+#[test]
+fn envelope_handle_press_keeps_the_display() {
+    use dreist_gui::app::MouseKind;
+    let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
+    ed.model.samples = Some(dreist_formats::model::samples_dir(&demo("Presets/Hollow.geist")));
+    ed.sync();
+    let wp = path_of_overload(&ed.app.root, "LayerWaveDisplay").expect("layer wave display");
+    let r = ed.app.ctrl(&wp).unwrap().rect;
+    let tip = |ed: &Editor, x: f32, y: f32| ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, x, y).filter(|t| t.contains("Envelope"));
+    let mut handles = Vec::new();
+    for yi in (0..r.h).step_by(2) {
+        for xi in (0..r.w).step_by(2) {
+            if let Some(t) = tip(&ed, xi as f32, yi as f32) {
+                handles.push((xi as f32, yi as f32, t));
+            }
+        }
+    }
+    let (x, y, t) = handles.iter().find(|(_, _, t)| t.starts_with("Amp Envelope")).cloned().expect("an amp envelope handle");
+    ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Down, x, y });
+    for (hx, hy, ht) in &handles {
+        assert_eq!(tip(&ed, *hx, *hy).as_ref(), Some(ht), "after pressing {t}, the handle at ({hx}, {hy}) moved");
+    }
+    ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
 }
