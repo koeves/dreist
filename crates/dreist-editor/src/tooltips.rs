@@ -100,7 +100,14 @@ impl Editor {
         // Layer panel ([re:7eb9d2]).
         if let Some(par) = self.inspector.layer_param_at(path, name) {
             let e = self.model.engine;
-            let label = crate::transmod::camel_words(par.enum_name());
+            let mut label = crate::transmod::camel_words(par.enum_name());
+            // Over a slider's modulation strip: "<parameter> (transmod)".
+            if c.class == "CtrlTransmodSlider" {
+                let strip = (c.rect.w as f32 * c.attr_f32("realModDim", 0.25)).round();
+                if self.app.mouse_pos().0 - self.app.origin(path).0 as f32 >= c.rect.w as f32 - strip {
+                    label.push_str(" (transmod)");
+                }
+            }
             if c.class == "CtrlButton" || c.class == "CtrlPopupButton" {
                 // The Algorithm and Type popups: the parameter and its pick.
                 if c.class == "CtrlPopupButton" {
