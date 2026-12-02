@@ -14,7 +14,7 @@ impl Editor {
         let e = self.model.engine;
         match ev {
             UiEvent::Clicked { path, name, .. } if name == "LoadButton" => {
-                let mut items = vec![("Open Preset".to_string(), FileAction::OpenPreset)];
+                let mut items = vec![("New Preset".to_string(), FileAction::NewPreset), (String::new(), FileAction::None), ("Open Preset".to_string(), FileAction::OpenPreset)];
                 if !recent_presets().is_empty() {
                     items.push(("Open Recent ▸".into(), FileAction::RecentMenu));
                 }
@@ -103,6 +103,10 @@ impl Editor {
             }
             FileAction::SavePreset { as_new } => {
                 self.save_preset(as_new);
+            }
+            FileAction::NewPreset => {
+                self.new_preset();
+                return self.app.menu.is_none();
             }
             FileAction::New { save } => {
                 if save && !self.save_preset(false) {
