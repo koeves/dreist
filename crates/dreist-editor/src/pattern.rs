@@ -628,7 +628,16 @@ impl GridLayout {
         let view = model.pattern_view[model.engine];
         let (first, count) = model.visible_pads();
         let graph_h = (lay.row_h * 2.0).max(75.0).floor();
-        let first_row = view.v_scroll.min(count.saturating_sub(1));
+        // Scrolling stops once the last track's rows reach the bottom.
+        let (mut below, mut last_first) = (0.0f32, 0);
+        for r in (0..count).rev() {
+            below += lay.row_h + lanes_of(first + r).len() as f32 * graph_h;
+            if below > h as f32 {
+                last_first = r + 1;
+                break;
+            }
+        }
+        let first_row = view.v_scroll.min(last_first.min(count.saturating_sub(1)));
         let (mut y, mut track_y, mut graphs) = (0.0f32, Vec::new(), Vec::new());
         for t in first + first_row..first + count {
             if y >= h as f32 && !track_y.is_empty() {
