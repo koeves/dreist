@@ -738,6 +738,16 @@ impl Inspector {
                         let orig = [m0.start, m0.end, m0.loop_start, m0.loop_end];
                         let k = (obj - 1) as usize;
                         out.push(msg(kinds[k], &idx, &[f as f32]));
+                        // Dragged past the display's edge: the view widens to
+                        // the marker at once (the original waits for the
+                        // release's auto zoom).
+                        let at = f as f32 / span;
+                        if at < v0 || at > v0 + vl {
+                            self.view = widen_view(self.view, at);
+                            if let (0, Some((e, p, l, f))) = (self.zoom_mode, &self.zoom_key) {
+                                self.zoom_memory.insert((*e, *p, *l), (f.clone(), self.view));
+                            }
+                        }
                         // Alt moves the pair together (start/end, loop start/end).
                         if app.mods.alt {
                             let other = k ^ 1;
@@ -1359,6 +1369,14 @@ fn display_span(frames: u32, rate: f32, start: u32, end: u32, t: &EnvTimes, free
     (frames as f32).max(len).max(freeze.unwrap_or(-1.0))
 }
 
+/// The view (start, size) widened to reach `at` (a fraction of the
+/// display span), within 0..1.
+fn widen_view((v0, vl): (f32, f32), at: f32) -> (f32, f32) {
+    let at = at.clamp(0.0, 1.0);
+    let (a, b) = (v0.min(at), (v0 + vl).max(at).min(1.0));
+    (a, (b - a).max(vl.min(1.0 - a)))
+}
+
 /// A view (start, size) in fractions of the file as fractions of the
 /// display span (`k` = file / span).
 fn scale_view(v: (f32, f32), k: f32) -> (f32, f32) {
@@ -1592,6 +1610,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn widen_view_reaches_the_marker() {
+        assert_eq!(widen_view((0.2, 0.3), 0.8), (0.2, 0.6));
+        assert_eq!(widen_view((0.5, 0.25), 0.1), (0.1, 0.65));
+        assert_eq!(widen_view((0.5, 0.5), 1.5), (0.5, 0.5));
+    }
 
     #[test]
     fn display_span_fits_the_envelopes() {
