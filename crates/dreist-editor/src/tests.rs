@@ -4626,3 +4626,23 @@ fn envelope_handle_press_keeps_the_display() {
     }
     ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
 }
+
+#[test]
+fn transmod_slider_strip_tooltip_names_the_modulation() {
+    let Some(mut ed) = blank_editor() else { return };
+    let path = ed.app.root.path_of("AmpEnvAttack").unwrap();
+    let (x, y) = ed.app.origin(&path);
+    let w = ed.app.ctrl(&path).unwrap().rect.w as f32;
+    let mut hover = |px: f32| -> Option<String> {
+        for ev in ed.app.mouse_move(x as f32 + px, y as f32 + 60.0) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let main = hover(2.0).unwrap();
+    assert!(main.starts_with("Amp Env Attack: "), "{main}");
+    let strip = hover(w - 1.0).unwrap();
+    assert!(strip.starts_with("Amp Env Attack (transmod): "), "{strip}");
+}
