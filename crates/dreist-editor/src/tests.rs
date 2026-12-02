@@ -3751,6 +3751,29 @@ fn transmod_slider_strip_tooltip_says_transmod() {
     assert!(strip.starts_with("Amp Env Attack (transmod): "), "{strip}");
 }
 
+/// A transmod knob's ring names the parameter "<parameter> (transmod)",
+/// its centre keeps the plain name.
+#[test]
+fn transmod_knob_ring_tooltip_says_transmod() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(path) = ed.app.root.path_of("Cutoff") else { return };
+    let (x, y) = ed.app.origin(&path);
+    let r = ed.app.ctrl(&path).unwrap().rect;
+    let mut hover = |px: f32, py: f32| -> Option<String> {
+        for ev in ed.app.mouse_move(x as f32 + px, y as f32 + py) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let centre = hover(r.w as f32 / 2.0, r.h as f32 / 2.0).expect("centre tooltip");
+    assert!(centre.starts_with("Filter Cutoff: "), "{centre}");
+    let ring = hover(r.w as f32 / 2.0, 2.0).expect("ring tooltip");
+    assert!(ring.starts_with("Filter Cutoff (transmod): "), "{ring}");
+}
+
 #[test]
 fn layer_meta_data_editor_saves_the_gsa() {
     let dir = std::env::temp_dir().join(format!("dreist-meta-{}", std::process::id()));
