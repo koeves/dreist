@@ -88,6 +88,8 @@ COLOURS = [
     ("WaveMarker", rgb(WAVE_MARKER)),
     ("WaveLoopMarker", rgb(WAVE_ACCENT)),
     ("WaveEnvelope", rgb(WAVE_ACCENT)),
+    # The envelope fill: the original's blue, stronger than its 0.2.
+    ("WaveEnvelopeFill", ("WaveEnvelope", "alpha=0.35")),
     # Translucent variants.
     ("PanelDarkestAlpha075", ("PanelDarkest", "alpha=0.75")),
     ("PanelDarkAlpha07", ("PanelDark", "alpha=0.7")),
@@ -360,7 +362,7 @@ S("WaveDisplayStyle", kind="WaveDisplayStyle", enumDisabledDrawMode="NormalDrawi
   colFill="WaveFill", colAltFill="WaveAltFill", colTimelineBackground="WaveLine", colTimelineText="WaveLight",
   colTimelineMarkers="WaveLight", colCenterLine="WaveLine", colLine="WaveLine", colLineDisabled="WaveLineDisabled", colLineLooping="WaveLineLooping",
   colStartMarker="WaveMarker", colEndMarker="WaveMarker", colLoopStartMarker="WaveLoopMarker", colLoopEndMarker="WaveLoopMarker",
-  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="EditorAltBrightestAlpha05", colEnvelopeLine="WaveEnvelope",
+  colPlaybackMarker="WaveLineLooping", colText="WaveMarker", colEnvelopeBack="WaveEnvelopeFill", colEnvelopeLine="WaveEnvelope",
   colEnvelopeGrab="WaveEnvelope")
 S("WaveDisplayZoomSliderStyle", "ScrollbarStyle", colFill="EditorMedium", colBorder="Transparent")
 S("WaveDisplayZoomSliderWaveStyle", "WaveDisplayStyle", "WaveDisplayStyle", colLine="WaveLight")
