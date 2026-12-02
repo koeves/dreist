@@ -39,6 +39,7 @@ impl Editor {
         match found {
             Some((n, (text, pos))) => {
                 let anchor = path[..n].to_vec();
+                let text = if self.on_modulation_part(&anchor) { transmod_label(&text) } else { text };
                 // [re:17719e]: the
                 // path buttons' tooltips are the delayed kind.
                 if self.app.ctrl(&anchor).is_some_and(|c| c.overload == "BrowserPathNavigator") {
@@ -55,6 +56,20 @@ impl Editor {
                 }
             }
             None => self.app.hide_tooltip(),
+        }
+    }
+
+    /// Whether the pointer is over the part of a transmod control that edits
+    /// its modulation: a knob's ring or a slider's right strip.
+    fn on_modulation_part(&self, path: &[usize]) -> bool {
+        let Some(c) = self.app.ctrl(path) else { return false };
+        let (ox, oy) = self.app.origin(path);
+        let (mx, my) = self.app.mouse_pos();
+        let (x, y) = (mx - ox as f32, my - oy as f32);
+        match c.class.as_str() {
+            "CtrlTransmodKnob" => !dreist_gui::cursor::knob_centre(c, x, y),
+            "CtrlTransmodSlider" => x >= c.rect.w as f32 - (c.rect.w as f32 * c.attr_f32("realModDim", 0.25)).round(),
+            _ => false,
         }
     }
 
@@ -225,5 +240,14 @@ impl Editor {
         let note = (12 + n).min(127) as u8;
         let mode = crate::options::Options::load().int("MIDINumbering", 1).clamp(0, 2) as u8;
         format!("{name} | Steps: {steps} | Res: {res} | MIDI: {} (Note: {note})", crate::midiconsole::key_name(note, mode, false))
+    }
+}
+
+/// A transmod control's tooltip over its modulation part: the parameter
+/// named "<parameter> (transmod)" (before the first colon, else at the end).
+fn transmod_label(text: &str) -> String {
+    match text.find(':') {
+        Some(i) => format!("{} (transmod){}", &text[..i], &text[i..]),
+        None => format!("{text} (transmod)"),
     }
 }

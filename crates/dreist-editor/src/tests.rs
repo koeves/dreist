@@ -1186,6 +1186,70 @@ fn keyboard_accelerators() {
     assert_eq!(ed.model.doc, doc);
 }
 
+/// File > New Preset: straight to a new document when nothing is unsaved;
+/// otherwise Save / Don't Save / Cancel first.
+#[test]
+fn new_preset_asks_to_save_unsaved_changes() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let (_, menus) = ed.menu_bar_items();
+    let new = &menus[0].1[0];
+    assert_eq!((new.title.as_str(), new.key.as_str(), new.cmd, new.shift), ("New Preset", "n", true, false));
+    let marked = |ed: &Editor| ed.model.doc.attr("NewPresetTest").is_some();
+    let edit = |ed: &mut Editor| {
+        ed.model.doc.set("NewPresetTest", 1);
+        ed.history.mark_modified();
+    };
+    let answer = |ed: &mut Editor, index: usize| {
+        let m = ed.app.menu.take().expect("the question");
+        assert_eq!(m.items, unsaved::items());
+        ed.handle(&UiEvent::MenuSelected { anchor: m.anchor, name: "LoadButton".into(), index });
+    };
+    // Nothing unsaved: no question.
+    ed.model.doc.set("NewPresetTest", 1);
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    assert!(ed.app.menu.is_none());
+    assert!(!marked(&ed));
+    // Cancel keeps the preset.
+    edit(&mut ed);
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    answer(&mut ed, 4);
+    assert!(marked(&ed) && ed.history.is_modified());
+    // Don't Save.
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    answer(&mut ed, 3);
+    assert!(!marked(&ed) && !ed.history.is_modified());
+    // Save: a cancelled dialog cancels, else saved first.
+    edit(&mut ed);
+    ed.dialogs = Some(Box::new(|_| None));
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    answer(&mut ed, 2);
+    assert!(marked(&ed) && ed.history.is_modified());
+    let dir = std::env::temp_dir().join(format!("dreist-new-preset-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("Saved");
+    let f2 = file.clone();
+    ed.dialogs = Some(Box::new(move |_| Some(f2.clone())));
+    key_cmd_n(&mut ed);
+    answer(&mut ed, 2);
+    let saved = file.with_extension(dreist_formats::profile::get().save.project);
+    assert!(saved.is_file());
+    assert!(!marked(&ed) && !ed.history.is_modified() && ed.project_path.is_none());
+    // Saving leaves nothing unsaved.
+    edit(&mut ed);
+    ed.accelerator_message(0x174);
+    assert!(!ed.history.is_modified());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Cmd+N, as the keyboard sends it.
+fn key_cmd_n(ed: &mut Editor) {
+    ed.app.mods.cmd = true;
+    for ev in ed.app.shortcut("n") {
+        ed.handle(&ev);
+    }
+    ed.app.mods = Default::default();
+}
+
 #[test]
 fn pattern_select_copy_paste() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
@@ -3726,6 +3790,52 @@ fn tooltips_follow_the_pointer() {
     // Leaving the window hides it.
     ed.app.mouse_left();
     assert!(ed.app.tooltip.is_none());
+}
+
+/// A layer slider's modulation strip names itself "<parameter> (transmod)";
+/// its main track keeps the plain name.
+#[test]
+fn transmod_slider_strip_tooltip_says_transmod() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(path) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    let (x, y) = ed.app.origin(&path);
+    let r = ed.app.ctrl(&path).unwrap().rect;
+    let mut hover = |px: f32| -> Option<String> {
+        for ev in ed.app.mouse_move(x as f32 + px, y as f32 + r.h as f32 / 2.0) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let main = hover(2.0).expect("main track tooltip");
+    assert!(main.starts_with("Amp Env Attack: "), "{main}");
+    let strip = hover(r.w as f32 - 1.0).expect("strip tooltip");
+    assert!(strip.starts_with("Amp Env Attack (transmod): "), "{strip}");
+}
+
+/// A transmod knob's ring names the parameter "<parameter> (transmod)",
+/// its centre keeps the plain name.
+#[test]
+fn transmod_knob_ring_tooltip_says_transmod() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(path) = ed.app.root.path_of("Cutoff") else { return };
+    let (x, y) = ed.app.origin(&path);
+    let r = ed.app.ctrl(&path).unwrap().rect;
+    let mut hover = |px: f32, py: f32| -> Option<String> {
+        for ev in ed.app.mouse_move(x as f32 + px, y as f32 + py) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let centre = hover(r.w as f32 / 2.0, r.h as f32 / 2.0).expect("centre tooltip");
+    assert!(centre.starts_with("Filter Cutoff: "), "{centre}");
+    let ring = hover(r.w as f32 / 2.0, 2.0).expect("ring tooltip");
+    assert!(ring.starts_with("Filter Cutoff (transmod): "), "{ring}");
 }
 
 #[test]
