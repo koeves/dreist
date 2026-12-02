@@ -38,6 +38,8 @@ Download the archive for your system from the [latest release](https://github.co
 | Windows | 10+, x64 | `Dreist-<tag>-Windows.zip` |
 | Linux | x86_64, glibc 2.39+, X11 or XWayland | `Dreist-<tag>-Linux.tar.gz` |
 
+- **Check a download**: `sha256sum -c SHA256SUMS --ignore-missing`, or `gh attestation verify <archive> -R koeves/dreist`.
+
 ### macOS
 
 ```bash
