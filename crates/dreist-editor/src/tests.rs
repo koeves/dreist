@@ -4736,3 +4736,22 @@ fn envelope_handle_press_keeps_the_display() {
     }
     ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
 }
+
+#[test]
+fn multitrack_scrolling_stops_at_the_last_track() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.pattern.as_mut().expect("pattern panel").multi = true;
+    let e = ed.model.engine;
+    ed.model.pattern_view[e].v_zoom = 2.0;
+    ed.model.pattern_view[e].v_scroll = 15;
+    let first = ed.model.visible_pads().0;
+    let lay = ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400);
+    // 50 px rows: 8 fit, so the view starts at track 8 and ends at track 15.
+    assert_eq!(lay.first_track, first + 8);
+    ed.model.pattern_view[e].v_scroll = 3;
+    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first + 3);
+    // Everything fits: no scrolling.
+    ed.model.pattern_view[e].v_zoom = 1.0;
+    ed.model.pattern_view[e].v_scroll = 15;
+    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first);
+}
