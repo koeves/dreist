@@ -101,15 +101,7 @@ impl Editor {
                 match *index {
                     0 => self.modals.show(&mut self.app, modal::Kind::Preferences),
                     // Reset: the default preset if saved, else a new document.
-                    2 => {
-                        let loaded = default.as_ref().filter(|p| p.is_file()).and_then(|p| crate::app::read_project(p).map(|(raw, _)| (raw, p.clone())));
-                        self.project_path = None;
-                        match loaded {
-                            Some((raw, p)) => self.open_document(raw, Some(dreist_formats::model::samples_dir(&p)), None),
-                            None => self.open_document(project::new_document(), None, None),
-                        }
-                        self.outbox.push(self.model.rebuild_command());
-                    }
+                    2 => self.reset_document(),
                     3 => {
                         if let Some(p) = default {
                             if let Some(d) = p.parent() {
