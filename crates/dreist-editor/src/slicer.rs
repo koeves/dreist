@@ -15,6 +15,8 @@
 //!   timestretch to follow the project tempo from the panel's BPM (saved in
 //!   the `.gsa` they read it from); "Set BPM" also sets the project tempo to
 //!   it (Cancel puts it back).
+//! - Shift-dropping an audio file on a pad (Dreist) opens the slicer in
+//!   Grid mode when a beat was found ([`Slicer::prefer_grid`]).
 //! - Grid mode (Dreist): a slice every 1 bar .. 1/16 of the beat grid from
 //!   Start (GridDivision menu), on the extracted pattern's 16ths exactly.
 //! - Meta data changes [re:168d6a]: BPM 20..1000, Bars 0..1000, Beats
@@ -442,6 +444,16 @@ impl Slicer {
             h.step < p.steps as usize
         });
         p
+    }
+
+    /// The drop gesture's start: Grid mode on the detected beat (the tempo
+    /// and region are already filled in), else the mode as it was.
+    pub fn prefer_grid(&mut self, model: &mut Model, out: &mut Vec<Command>) {
+        if self.open && self.downbeat.is_some() && !self.rex {
+            self.mode = 2;
+            self.reslice();
+            self.flush(model, out);
+        }
     }
 
     /// Tempo from bars and beats.
