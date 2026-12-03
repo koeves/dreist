@@ -5,6 +5,8 @@ name: CI
 on:
   pull_request:
     branches: [dev, main]
+    # ready_for_review: the UI walk runs when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   workflow_call:
 
@@ -104,6 +106,26 @@ jobs:
           python3 scripts/uigen/uigen.py --check
       - name: Third-party notices are up to date
         run: python3 scripts/notices.py --check
+
+  ui:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
+    # The UI regression walk (crates/dreist-editor/tests/ui_walk.rs): every
+    # editor page hovered, right-clicked, clicked and dragged, each frame
+    # checked against a full render, menus checked for place and width.
+    # Pull requests that are ready for review, not drafts.
+    runs-on: ubuntu-24.04
+    env:
+      DREIST_UI: ${{ github.workspace }}/assets/ui
+      DREIST_RESOURCES: ${{ github.workspace }}/assets/factory
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: UI walk
+        run: cargo test --locked --release -p dreist-editor --test ui_walk -- --ignored
 
   macos:
     needs: changes

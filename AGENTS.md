@@ -64,6 +64,7 @@ with the reason.
     cargo run -p dreist-plugin --features standalone --bin dreist-standalone --release
     cargo run -p dreist-editor --features window --example editor -- [project.geist]
     cargo test --workspace
+    cargo test --release -p dreist-editor --test ui_walk -- --ignored   # UI walk (CI job `ui`)
     DREIST_UI=$PWD/assets/ui DREIST_RESOURCES=$PWD/assets/factory cargo test --manifest-path commons/Cargo.toml --workspace
     cargo clippy --workspace --all-targets -- -D warnings
     cargo fmt --all --check
@@ -78,6 +79,11 @@ lines.
 Resources resolve through `dreist_formats::paths`: `DREIST_RESOURCES` / `DREIST_UI`, then the bundle,
 then the repository's `assets/`. Content (no samples are shipped) comes from the original's packs:
 `DREIST_CONTENT`, else `Content` in the documents folder; tests that need it skip without it.
+
+The UI walk (`dreist_gui::uitest`) hovers, right-clicks, clicks and drags every editor page on a grid of
+points and fails when a partial frame differs from a full render or a large area's menu opens away from
+the pointer or wider than 400 px. It runs on pull requests that are ready for review; `DREIST_UI_WALK=song,mixer`
+limits it to some pages.
 
 Goldens: `commons/crates/*/tests/golden/` and `crates/dreist-editor/tests/golden/screens.txt`. They
 stay identical unless a change means to alter them; then `UPDATE_GOLDEN=1 cargo test -p dreist-editor
