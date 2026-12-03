@@ -77,14 +77,8 @@ fn main() {
     }
     let options = dreist_editor::options::Options::load();
     let stored = dreist_editor::devices::Settings::load(&options);
-    let defaults = dreist_editor::devices::Settings {
-        output: String::new(),
-        input: String::new(),
-        rate: 0,
-        buffer: dreist_editor::devices::DEFAULT_BUFFER,
-        midi_in: String::new(),
-        midi_out: String::new(),
-    };
+    let defaults =
+        dreist_editor::devices::Settings { output: String::new(), input: String::new(), rate: 0, buffer: dreist_editor::devices::DEFAULT_BUFFER, midi_in: String::new(), midi_out: String::new() };
     let fallback = args(rest.clone(), &defaults);
     let args = args(rest, &stored);
     // While playing, hold the performance power profile (Linux; option
