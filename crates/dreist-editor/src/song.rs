@@ -57,6 +57,8 @@ struct Op {
     /// Song and selection when the operation started.
     snapshot: Song,
     saved: BTreeSet<(usize, i64)>,
+    /// The pressed part (track, start): the anchor of the part buttons.
+    part: Option<(usize, i64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -290,6 +292,7 @@ impl SongPanel {
         let sel = op.saved.clone();
         let snapq = self.snap_qn();
         let picked = selected_parts(&op.snapshot, &sel);
+        let mut anchor = op.part;
         match op.kind {
             OpKind::Band(keep) => {
                 let r = RectF::new(op.x0.min(x), op.y0.min(y), (x - op.x0).abs(), (y - op.y0).abs());
@@ -320,6 +323,10 @@ impl SongPanel {
                 for (t, p) in &picked {
                     let np = SongPart { start: quantize_round(p.start + d), ..p.clone() };
                     new_sel.insert((*t, key(np.start)));
+                    // The part buttons follow the pressed part.
+                    if op.part == Some((*t, key(p.start))) {
+                        anchor = Some((*t, key(np.start)));
+                    }
                     song.add_part(*t, np);
                 }
                 self.selected = new_sel;
@@ -335,6 +342,10 @@ impl SongPanel {
                     let np = SongPart { start: quantize_round(p.start + d), length: p.length - d, phase: phase_mod(p.phase + d, cycle), ..p.clone() };
                     song.tracks[*t].retain(|q| key(q.start) != key(p.start));
                     new_sel.insert((*t, key(np.start)));
+                    // The part buttons follow the pressed part.
+                    if op.part == Some((*t, key(p.start))) {
+                        anchor = Some((*t, key(np.start)));
+                    }
                     song.add_part(*t, np);
                 }
                 self.selected = new_sel;
@@ -358,6 +369,7 @@ impl SongPanel {
                 }
             }
         }
+        self.anchor = anchor;
         self.working = Some(song);
     }
 
@@ -437,7 +449,9 @@ impl SongPanel {
             let (px, py) = app.origin(&self.page);
             Some((bx - px, by - py, row_h(c)))
         });
-        let song = song_of(model);
+        // While parts are moved or resized: the song being edited.
+        let committed = song_of(model);
+        let song = self.working.as_ref().unwrap_or(&committed);
         let part = self.anchor.and_then(|(t, k)| song.tracks.get(t).and_then(|ps| ps.iter().find(|p| key(p.start) == k)).map(|p| (t, p.clone())));
         let Some(page) = app.ctrl_mut(&self.page) else { return };
         let widths: Vec<i32> = ["PartPrevPatternButton", "PartNextPatternButton", "PartSelectPatternButton"].iter().map(|n| page.find(n).map(|c| c.rect.w).unwrap_or(10)).collect();
@@ -735,7 +749,7 @@ impl SongPanel {
                         model.engine = track;
                         let mods = app.mods;
                         let start_op = |me: &mut Self, kind: OpKind| {
-                            me.op = Some(Op { kind, qn0: qn, x0: *x, y0: *y, snapshot: song.clone(), saved: me.selected.clone() });
+                            me.op = Some(Op { kind, qn0: qn, x0: *x, y0: *y, snapshot: song.clone(), saved: me.selected.clone(), part: me.anchor });
                         };
                         // Shift / cmd: rubber band (op 3 / op 2).
                         if mods.shift || mods.cmd {
