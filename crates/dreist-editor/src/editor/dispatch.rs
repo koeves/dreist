@@ -541,6 +541,9 @@ impl Editor {
         }
         // Finder drags: feedback while moving, a drop like a browser file's.
         if let UiEvent::Files { to, files, x, y, dropped } = ev {
+            // The window gets no key events while another app drags: the
+            // modifiers come from the system.
+            crate::sysmods::refresh(&mut self.app.mods);
             self.external_drag = Some(files.clone());
             if !*dropped {
                 let before = self.app.marks();

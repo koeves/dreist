@@ -340,6 +340,18 @@ impl Editor {
                 }
                 if files.len() == 1 {
                     let f = &files[0];
+                    // Dreist: Shift-drop an audio file to slice it, with
+                    // its tempo, grid and region filled in (see
+                    // `Slicer::prefer_grid`); the pad becomes the current one.
+                    if m.shift && !m.alt && crate::search::is_audio(&ext(f)) {
+                        let sel = crate::multipad::select(&mut self.model, e, q, false, false);
+                        self.outbox.push(sel);
+                        if self.open_slicer(f) {
+                            self.slicer.prefer_grid(&mut self.model, &mut self.outbox);
+                            self.sync();
+                        }
+                        return true;
+                    }
                     if crate::search::is_audio(&ext(f)) {
                         let layer = if m.alt { (0..LAYERS).find(|&l| !self.model.layer(e, q, l).valid) } else { Some(0) };
                         let Some(l) = layer else {

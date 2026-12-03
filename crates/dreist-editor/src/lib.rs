@@ -42,6 +42,7 @@ mod scenes;
 mod search;
 mod slicer;
 mod song;
+mod sysmods;
 mod tooltips;
 mod transmod;
 mod trigger;

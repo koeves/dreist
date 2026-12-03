@@ -3303,6 +3303,34 @@ fn finder_files_drop_onto_pads() {
 }
 
 #[test]
+fn shift_dropping_a_song_on_a_pad_opens_the_slicer_on_its_beat() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let Some(m) = ed.pads_matrix() else { return };
+    let mc = ed.app.ctrl(&m).unwrap().clone();
+    let slot = mc.children.iter().position(|c| c.attr("padIndex") == Some("5")).unwrap();
+    let mut to = m.clone();
+    to.push(slot);
+    let dir = std::env::temp_dir().join(format!("dreist-drop-slice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("song.wav");
+    let v = crate::beat::tests::drums(118.0, 12.0, 0.2);
+    dreist_engine::write_wav(&wav, 44100, &v, &v).unwrap();
+    ed.app.mods.shift = true;
+    ed.handle(&UiEvent::Files { to: to.clone(), files: vec![wav.clone()], x: 0.0, y: 0.0, dropped: true });
+    ed.app.mods.shift = false;
+    let e = ed.model.engine;
+    assert!(ed.slicer.open);
+    assert_eq!((ed.slicer.mode, ed.model.pad[e]), (2, 5));
+    assert!(!ed.model.layer(e, 5, 0).valid, "the pad keeps its layers until extraction");
+    assert!(ed.slicer.slices.len() > 8);
+    // A plain drop still loads the file onto the pad.
+    ed.slicer.open = false;
+    ed.handle(&UiEvent::Files { to, files: vec![wav], x: 0.0, y: 0.0, dropped: true });
+    assert!(ed.model.layer(e, 5, 0).valid);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn dragging_files_over_the_pads_flashes_one_pad_per_file() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     let Some(m) = ed.pads_matrix() else { return };
