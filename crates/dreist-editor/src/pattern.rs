@@ -1449,7 +1449,13 @@ impl PatternPanel {
                     10 => send_all(out, &vals.iter().rev().copied().collect::<Vec<_>>()),
                     12 => {
                         self.graph_menu = Some(true);
-                        app.open_menu(anchor, INSERTABLE.iter().map(|s| s.to_string()).collect(), None);
+                        let items = INSERTABLE.iter().map(|s| s.to_string()).collect();
+                        // From a graph row's menu: at the pointer, as that one.
+                        if self.graph_target.is_some() {
+                            app.open_menu_at_pointer(anchor, items, None);
+                        } else {
+                            app.open_menu(anchor, items, None);
+                        }
                         return false;
                     }
                     _ => {}
@@ -1920,7 +1926,7 @@ impl PatternPanel {
                 if menu_mode != mods.alt {
                     self.graph_target = Some((track, lane, step));
                     self.graph_menu = Some(false);
-                    app.open_menu(path, GRAPH_MENU.iter().map(|s| s.to_string()).collect(), None);
+                    app.open_menu_at_pointer(path, GRAPH_MENU.iter().map(|s| s.to_string()).collect(), None);
                     return false;
                 }
                 *g = GraphDrag { anchor: step, erase: true, ..GraphDrag::default() };

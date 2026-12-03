@@ -2626,7 +2626,14 @@ fn graph_line_fine_erase_and_menu_from_step() {
     ed.app.mods.alt = true;
     ed.handle(&ev(MouseKind::RightDown, f + 8, h));
     ed.app.mods.alt = false;
+    // The menu and its Insert menu fit their items, not the graph's width.
+    let narrow = |ed: &Editor| {
+        let (mw, gw) = (ed.app.menu.as_ref().unwrap().w, ed.app.ctrl(&gp).unwrap().rect.w as f32);
+        assert!(mw < 300.0 && mw < gw / 2.0, "menu {mw} wide, graph {gw}");
+    };
+    narrow(&ed);
     ed.handle(&UiEvent::MenuSelected { anchor: gp.clone(), name: "PatternGraph".into(), index: 12 });
+    narrow(&ed);
     ed.handle(&UiEvent::MenuSelected { anchor: gp.clone(), name: "PatternGraph".into(), index: 0 });
     assert!(vel(&ed, f + 8) < 0.01, "ramp starts at the clicked step");
     assert!((vel(&ed, f + 6) - 0.6).abs() < 0.02, "steps before it untouched");
