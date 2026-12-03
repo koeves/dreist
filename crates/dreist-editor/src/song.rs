@@ -1045,6 +1045,11 @@ impl SongPanel {
         }
     }
 
+    /// Parts being recorded (open, drawn growing).
+    pub fn has_open_parts(&self) -> bool {
+        self.recording.iter().any(Option::is_some)
+    }
+
     pub fn has_retro(&self) -> bool {
         self.retro.iter().any(|t| !t.is_empty())
     }

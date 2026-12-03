@@ -4755,3 +4755,78 @@ fn multitrack_scrolling_stops_at_the_last_track() {
     ed.model.pattern_view[e].v_scroll = 15;
     assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first);
 }
+
+/// The song body repaints when the retro overlay changes: parts closing
+/// into the retro buffer, and a new take clearing it.
+#[test]
+fn retro_overlay_changes_repaint_the_song_body() {
+    use dreist_engine::songrec::SongEvent;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 2;
+    if !ed.model.doc.children.iter().any(|c| c.class == "SongSequencer") {
+        ed.model.doc.children.push(dreist_formats::Node::new("SongSequencer", Some("SongSequencer")));
+    }
+    if let Some(seq) = ed.model.doc.children.iter_mut().find(|c| c.class == "SongSequencer") {
+        seq.set("SongActive", "true");
+    }
+    ed.sync();
+    let same = |ed: &mut Editor, what: &str| {
+        let partial = ed.render_frame(1.0).clone();
+        let full = ed.render(1.0);
+        let off = partial.data().chunks(4).zip(full.data().chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 16)).count();
+        assert!(off <= 4, "{what}: {off} stale pixels");
+    };
+    ed.set_playback(true, [None; 8], Some(0.0));
+    let _ = ed.render_frame(1.0);
+    ed.song_events(&[SongEvent::NewRetro, SongEvent::Started { track: 0, pattern: 0, time: 4.0, recording: false, phase: 0.0 }]);
+    ed.set_playback(true, [None; 8], Some(12.0));
+    same(&mut ed, "open part");
+    ed.song_events(&[SongEvent::Stopped { track: 0, pattern: 0, time: 12.0, recording: false }]);
+    same(&mut ed, "part closed into the retro buffer");
+    ed.set_playback(false, [None; 8], Some(12.0));
+    let _ = ed.render_frame(1.0);
+    ed.set_playback(true, [None; 8], Some(12.0));
+    let _ = ed.render_frame(1.0);
+    ed.song_events(&[SongEvent::NewRetro]);
+    same(&mut ed, "new take cleared the retro buffer");
+}
+
+/// Scene / pattern changes while the song plays (record off) feed the
+/// retro buffer; a transport restart clears it (needs the demo content).
+#[test]
+fn retro_parts_clear_when_the_transport_restarts() {
+    use dreist_engine::binding::{Message, id};
+    let p = demo("Presets/Hollow.geist");
+    let Ok(proj) = dreist_formats::Project::load(&p) else { return };
+    let mut cache = dreist_engine::audio::SampleCache::default();
+    let Some(mut g) = dreist_engine::Dreist::from_document(&proj.raw, &dreist_formats::model::samples_dir(&p), 44100.0, Default::default(), &mut cache) else { return };
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(proj.raw.clone())) else { return };
+    let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+    let mut log = Vec::new();
+    let mut run = |g: &mut dreist_engine::Dreist, ed: &mut Editor, blocks: usize| {
+        for _ in 0..blocks {
+            g.process(&mut l, &mut r);
+            let evs: Vec<_> = g.songrec.events.drain(..).collect();
+            log.extend(evs.iter().cloned());
+            ed.set_playback(g.is_playing(), [None; 8], Some(g.song_position()));
+            ed.song_events(&evs);
+        }
+    };
+    g.post_message(Message::new(id::SONG_SET_ACTIVE, &[], &[1.0]));
+    g.start();
+    run(&mut g, &mut ed, 40);
+    // A user change on engine 0 and 1 (as a scene does).
+    for e in [0, 1] {
+        g.post_message(Message::new(id::SET_PATTERN_POWER_STATE, &[e, -1, -1, 0], &[1.0]));
+        g.post_message(Message::new(id::SELECT_PATTERN, &[e, -1, -1, 1], &[0.0]));
+    }
+    run(&mut g, &mut ed, 200);
+    g.stop();
+    run(&mut g, &mut ed, 4);
+    let sg = ed.song.as_ref().unwrap();
+    assert!(sg.has_retro(), "retro parts after the stop: {log:?}");
+    g.start();
+    run(&mut g, &mut ed, 40);
+    let sg = ed.song.as_ref().unwrap();
+    assert!(!sg.has_retro() && !sg.has_open_parts(), "after the restart: {log:?}");
+}
