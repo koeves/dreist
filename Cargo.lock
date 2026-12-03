@@ -825,6 +825,7 @@ dependencies = [
  "dreist-gui",
  "dreist-host",
  "dreist-testkit",
+ "rustfft",
 ]
 
 [[package]]
