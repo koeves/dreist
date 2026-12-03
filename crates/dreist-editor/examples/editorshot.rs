@@ -1,7 +1,7 @@
 //! Render the editor for a project to PNG: `editorshot [project.geist] [out.png] [scale] [editor_tab] [utility_tab] [source]`
 //! (`DREIST_PAD_MODE=Sampler` sets the engine's pad mode, `DREIST_METER_SECS=t`
 //! plays the project for t seconds into the meters, `DREIST_SLICE=file` opens
-//! the slicer, `DREIST_MODAL=about|preferences|export|filefind|metadata` a dialog,
+//! the slicer (before any click), `DREIST_MODAL=about|preferences|export|filefind|metadata` a dialog,
 //! `DREIST_CLICK=Ctrl/Name` clicks a control, e.g. `Header/OptionsButton`
 //! (`a;b` clicks a, then b; `DREIST_SELECT_ALL=1` first selects every step);
 //! `DREIST_RIGHT=1` right-clicks it instead, `DREIST_MENU=a|b` then picks the
@@ -49,6 +49,13 @@ fn main() {
     if std::env::var("DREIST_SELECT_ALL").is_ok() {
         ed.handle(&dreist_gui::app::UiEvent::Shortcut { key: "a".into(), cmd: true, shift: false, alt: false, ctrl: false });
     }
+    // The slicer opens before the clicks, which can then work it.
+    if let Ok(f) = std::env::var("DREIST_SLICE") {
+        ed.open_slicer(std::path::Path::new(&f));
+        // Let the panel slide in.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        ed.animate();
+    }
     let clicks = std::env::var("DREIST_CLICK").unwrap_or_default();
     let mut clicks: Vec<&str> = clicks.split(';').filter(|s| !s.is_empty()).collect();
     let last = clicks.pop();
@@ -87,12 +94,6 @@ fn main() {
             let name = ed.app.ctrl(&m.anchor).map(|c| c.name.clone()).unwrap_or_default();
             ed.handle(&dreist_gui::app::UiEvent::MenuSelected { anchor: m.anchor.clone(), name, index: i });
         }
-    }
-    if let Ok(f) = std::env::var("DREIST_SLICE") {
-        ed.open_slicer(std::path::Path::new(&f));
-        // Let the panel slide in.
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        ed.animate();
     }
     // DREIST_METER_SECS=t: play the project for t seconds and feed the meters.
     if let (Some(path), Some(secs)) = (args.get(1).filter(|s| !s.is_empty()), std::env::var("DREIST_METER_SECS").ok().and_then(|v| v.parse::<f32>().ok())) {

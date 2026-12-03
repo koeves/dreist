@@ -157,6 +157,7 @@ def slicer():
         N("Button", "SliceMode", (313, 8, 60, 20), displayName="Extraction mode...", id=100008, style="DefaultButtonStyle", text="Transient"),
         N("Slider", "Sensitivity", (439, 8, 126, 20), pin="R", displayName="Sensitivity", id=100026, style="SliderStyle", realTrackInset=0.3),
         N("ValueStepper", "ChopDivisionBox", (440, 8, 50, 20), displayName="Divisions", id=100011, style="DefaultEditBoxStyle"),
+        N("Button", "GridDivision", (440, 8, 50, 20), displayName="Grid", style="DefaultButtonStyle", text="1/4"),
         N("Panel", None, (W - 289, 8, 65, 20), pin="r", style="InvisibleStyle", kids=[
             btn("MultiLayersButton", (0, 0, 65, 20), "Use layers", "Put slices beyond 64 on extra layers", momentary=False, id=100000)]),
         extract,

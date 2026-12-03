@@ -11,6 +11,8 @@
 //!   equal divisions; locked slices are carried over.
 //! - Controls per slicing mode [re:cc20ff]: Transient shows the
 //!   Sensitivity slider, Chop the ChopDivisionBox.
+//! - Grid mode (Dreist): a slice every 1 bar .. 1/16 of the beat grid from
+//!   Start (GridDivision menu), on the extracted pattern's 16ths exactly.
 //! - Meta data changes [re:168d6a]: BPM 20..1000, Bars 0..1000, Beats
 //!   0..100; with Auto on, beats ≥ 4 carry into bars and tempo ↔ bars/beats
 //!   follow the region length.
@@ -41,7 +43,11 @@ use crate::command::Command;
 use crate::model::Model;
 use crate::{EditorError, err};
 
-pub const MODES: [&str; 2] = ["Transient", "Divide"];
+pub const MODES: [&str; 3] = ["Transient", "Divide", "Grid"];
+/// Grid mode's divisions (Dreist): menu text and length in beats.
+pub const GRID_DIVISIONS: [(&str, f64); 5] = [("1 bar", 4.0), ("1/2", 2.0), ("1/4", 1.0), ("1/8", 0.5), ("1/16", 0.25)];
+/// Grid mode starts on beats.
+const DEFAULT_GRID_DIVISION: usize = 2;
 const BUCKET: usize = 64;
 const SLATE: Colour = Colour::rgba(112, 128, 144, 255);
 const YELLOW: Colour = Colour::rgba(255, 255, 0, 255);
@@ -82,6 +88,8 @@ pub struct Slicer {
     pub mode: usize,
     pub sensitivity: f32,
     pub divisions: u32,
+    /// Grid mode's division ([`GRID_DIVISIONS`]).
+    pub grid_division: usize,
     auto_tempo: bool,
     multi_layer: bool,
     pub(crate) tool: usize,
@@ -146,6 +154,7 @@ struct SliceState {
     mode: usize,
     sensitivity: f32,
     divisions: u32,
+    grid_division: usize,
     meta: (f32, f32, f32),
     multi_layer: bool,
 }
@@ -197,6 +206,7 @@ impl Slicer {
             mode: 0,
             sensitivity: DEFAULT_SENSITIVITY,
             divisions: 16,
+            grid_division: DEFAULT_GRID_DIVISION,
             auto_tempo: true,
             multi_layer: false,
             tool: 0,
@@ -370,7 +380,12 @@ impl Slicer {
     pub fn reslice(&mut self) {
         let locked: Vec<SlicePoint> = self.slices.iter().filter(|s| s.locked).copied().collect();
         let (start, end) = self.region();
-        let mut v = if self.mode == 0 { slice::for_sensitivity(&self.analysis.slices, self.sensitivity) } else { slice::chop(start, end - start, self.divisions as f32) };
+        let mut v = match self.mode {
+            0 => slice::for_sensitivity(&self.analysis.slices, self.sensitivity),
+            1 => slice::chop(start, end - start, self.divisions as f32),
+            // Grid (Dreist): a slice every division of the beat grid from Start.
+            _ => self.grid().divisions(start, end, GRID_DIVISIONS[self.grid_division.min(GRID_DIVISIONS.len() - 1)].1).into_iter().map(|f| SlicePoint::manual(f, false)).collect(),
+        };
         for l in locked {
             if let Some(s) = v.iter_mut().find(|s| s.start == l.start) {
                 s.locked = true;
@@ -385,8 +400,32 @@ impl Slicer {
 
     fn update_pattern(&mut self) {
         self.dirty = true;
+        self.pattern = self.sliced_pattern(&|_, _| false);
+    }
+
+    /// The pattern of the slices, pads `blocked` skipped. Grid mode places
+    /// every slice on its nearest 16th of the beat grid, exactly, in a
+    /// pattern of the region's whole bars.
+    fn sliced_pattern(&self, blocked: &dyn Fn(usize, usize) -> bool) -> SlicedPattern {
         let (start, end) = self.region();
-        self.pattern = slice::extract_pattern(&self.slices, start, end, self.analysis.bars, self.analysis.beats, self.multi_layer, quantize_rex());
+        if self.mode != 2 {
+            return slice::extract_pattern_with_locks(&self.slices, start, end, self.analysis.bars, self.analysis.beats, self.multi_layer, quantize_rex(), blocked);
+        }
+        const UNIT: u32 = 1000;
+        let sixteenth = self.grid().period / 4.0;
+        let at = |f: u32| ((f as f64 - start as f64) / sixteenth).round().max(0.0) as u32;
+        let steps = (((end - start) as f64 / sixteenth - 0.05).ceil().max(1.0) as u32).div_ceil(16) * 16;
+        let on_grid: Vec<SlicePoint> = self.slices.iter().map(|s| SlicePoint { start: at(s.start).min(steps - 1) * UNIT, ..*s }).collect();
+        // The pattern spans the region (the extraction would end it at the
+        // last slice's bar).
+        let mut p = slice::extract_pattern_with_locks(&on_grid, 0, steps * UNIT, (steps / 16) as f32, 0.0, self.multi_layer, true, blocked);
+        p.steps = steps.min(1024);
+        p.hits.retain_mut(|h| {
+            h.step = (on_grid[h.slice].start / UNIT) as usize;
+            h.shift = 0.5;
+            h.step < p.steps as usize
+        });
+        p
     }
 
     /// Tempo from bars and beats.
@@ -452,6 +491,7 @@ impl Slicer {
             self.tool = 0;
         }
         let (mode, tool, auto, multi, auto_load) = (self.mode, self.tool, self.auto_tempo, self.multi_layer, self.auto_load);
+        let grid_text = GRID_DIVISIONS[self.grid_division.min(GRID_DIVISIONS.len() - 1)].0;
         let (sens, bpm, bars, beats, rex) = (self.sensitivity, self.analysis.bpm, self.analysis.bars, self.analysis.beats, self.rex);
         let Some(o) = app.ctrl_mut(&op) else { return };
         o.visible = open;
@@ -478,7 +518,11 @@ impl Slicer {
                 c.enabled = false;
                 c.text = format!("{bpm:.2}");
             }
-            "ChopDivisionBox" => c.visible = mode != 0,
+            "ChopDivisionBox" => c.visible = mode == 1,
+            "GridDivision" => {
+                c.visible = mode == 2;
+                c.text = grid_text.into();
+            }
             "MultiLayersButton" => c.on = multi,
             "BPMBox" if !editing => {
                 c.enabled = true;
@@ -627,6 +671,7 @@ impl Slicer {
             mode: self.mode,
             sensitivity: self.sensitivity,
             divisions: self.divisions,
+            grid_division: self.grid_division,
             meta: (self.analysis.bpm, self.analysis.bars, self.analysis.beats),
             multi_layer: self.multi_layer,
         }
@@ -638,6 +683,7 @@ impl Slicer {
         self.mode = s.mode;
         self.sensitivity = s.sensitivity;
         self.divisions = s.divisions;
+        self.grid_division = s.grid_division;
         (self.analysis.bpm, self.analysis.bars, self.analysis.beats) = s.meta;
         self.multi_layer = s.multi_layer;
         self.selected = None;
@@ -724,6 +770,7 @@ impl Slicer {
                     }
                     "AutoDetect" => self.auto_tempo = *on,
                     "SliceMode" => app.open_menu(path, MODES.iter().map(|s| s.to_string()).collect(), Some(self.mode)),
+                    "GridDivision" => app.open_menu(path, GRID_DIVISIONS.iter().map(|d| d.0.to_string()).collect(), Some(self.grid_division)),
                     "MultiLayersButton" => {
                         self.multi_layer = !self.multi_layer;
                         self.update_pattern();
@@ -776,7 +823,12 @@ impl Slicer {
                 self.slice_menu_action(i, *index)
             }
             UiEvent::MenuSelected { anchor, name, index } if self.mine(anchor) && name == "SliceMode" => {
-                self.mode = (*index).min(1);
+                self.mode = (*index).min(MODES.len() - 1);
+                self.reslice();
+                true
+            }
+            UiEvent::MenuSelected { anchor, name, index } if self.mine(anchor) && name == "GridDivision" => {
+                self.grid_division = (*index).min(GRID_DIVISIONS.len() - 1);
                 self.reslice();
                 true
             }
@@ -813,7 +865,11 @@ impl Slicer {
                     }
                     _ => return false,
                 }
-                self.update_pattern();
+                if self.mode == 2 {
+                    self.reslice();
+                } else {
+                    self.update_pattern();
+                }
                 true
             }
             UiEvent::Mouse { path, overload, kind, x, .. } if self.mine(path) && overload == "SliceChopStepper" => {
@@ -1057,7 +1113,7 @@ impl Slicer {
         let e = model.engine;
         let frames = self.frames();
         let sr = self.audio.as_ref().map(|a| a.data.sample_rate).unwrap_or(44100.0);
-        let (start, end) = self.region();
+        let end = self.region().1;
         let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let pat_index = model.current_pattern(e);
         let blocked = |p: usize, l: usize| {
@@ -1065,7 +1121,7 @@ impl Slicer {
                 || model.layer_node(e, p, l).is_some_and(|n| n.locked())
                 || model.pattern_node(e, pat_index).and_then(|sp| sp.children.iter().find(|t| t.class == "Track" && t.name.as_deref() == Some(&format!("Track{p}")))).is_some_and(|n| n.locked())
         };
-        self.pattern = slice::extract_pattern_with_locks(&self.slices, start, end, self.analysis.bars, self.analysis.beats, self.multi_layer, quantize_rex(), &blocked);
+        self.pattern = self.sliced_pattern(&blocked);
         let usable: Vec<SlicePoint> = self.slices.iter().filter(|s| !s.deleted).copied().collect();
         // Load `file` with region (s0, s1) into (p, l), reset its envelopes.
         let load = |model: &mut Model, p: usize, l: usize, s0: u32, s1: u32, name: &str| {
@@ -1383,6 +1439,7 @@ mod tests {
             mode: 1,
             sensitivity: 0.5,
             divisions: 4,
+            grid_division: DEFAULT_GRID_DIVISION,
             auto_tempo: false,
             multi_layer: false,
             tool: 0,
@@ -1492,5 +1549,38 @@ mod tests {
         assert_eq!(name_tempo(Path::new("/a/Break 92 Am.wav")), Some(92.0));
         assert_eq!(name_tempo(Path::new("/a/Track 01.wav")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grid_mode_slices_on_the_beat_and_extracts_exactly() {
+        let mut s = blank();
+        s.mode = 2;
+        s.analysis.bpm = 123.0;
+        // Two bars at 123 BPM from frame 1000.
+        let bar: f64 = 4.0 * 60.0 / 123.0 * 44100.0;
+        s.analysis.start = 1000;
+        s.analysis.end = 1000 + (2.0 * bar).round() as u32;
+        s.analysis.slices.clear();
+        s.grid_division = 4;
+        s.reslice();
+        assert_eq!(s.slices.len(), 32);
+        assert_eq!(s.slices[1].start, 1000 + (bar / 16.0).round() as u32);
+        assert_eq!(s.pattern.steps, 32);
+        assert_eq!(s.pattern.hits.len(), 32);
+        for (i, h) in s.pattern.hits.iter().enumerate() {
+            assert_eq!((h.pad, h.step), (i, i));
+            assert_eq!(h.shift, 0.5);
+        }
+        // Beats: 8 slices, every fourth step.
+        s.grid_division = 2;
+        s.reslice();
+        assert_eq!(s.pattern.hits.iter().map(|h| h.step).collect::<Vec<_>>(), (0..8).map(|k| k * 4).collect::<Vec<_>>());
+        // One bar: two slices; a manual slice between beats sits on its 16th.
+        s.grid_division = 0;
+        s.reslice();
+        s.slices.push(SlicePoint::manual(1000 + (bar * 5.0 / 16.0 + 30.0) as u32, true));
+        s.slices.sort_by_key(|p| p.start);
+        s.update_pattern();
+        assert_eq!(s.pattern.hits.iter().map(|h| (h.step, h.shift)).collect::<Vec<_>>(), vec![(0, 0.5), (5, 0.5), (16, 0.5)]);
     }
 }
