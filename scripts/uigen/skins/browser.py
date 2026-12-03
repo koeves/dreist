@@ -155,6 +155,7 @@ def slicer():
         N("Button", "AutoDetect", (118, 8, 20, 20), displayName="Auto", style="DefaultCheckboxButtonStyle"),
         box("BPMBox", 142, "BPM", 100014), box("BarsBox", 195, "Bars", 100015), box("BeatsBox", 248, "Beats", 100016),
         N("Button", "SliceMode", (313, 8, 60, 20), displayName="Extraction mode...", id=100008, style="DefaultButtonStyle", text="Transient"),
+        N("Button", "TempoSync", (377, 8, 56, 20), displayName="Sync", style="DefaultButtonStyle", text="Off"),
         N("Slider", "Sensitivity", (439, 8, 126, 20), pin="R", displayName="Sensitivity", id=100026, style="SliderStyle", realTrackInset=0.3),
         N("ValueStepper", "ChopDivisionBox", (440, 8, 50, 20), displayName="Divisions", id=100011, style="DefaultEditBoxStyle"),
         N("Button", "GridDivision", (440, 8, 50, 20), displayName="Grid", style="DefaultButtonStyle", text="1/4"),

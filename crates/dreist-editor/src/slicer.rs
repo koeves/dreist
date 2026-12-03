@@ -11,6 +11,10 @@
 //!   equal divisions; locked slices are carried over.
 //! - Controls per slicing mode [re:cc20ff]: Transient shows the
 //!   Sensitivity slider, Chop the ChopDivisionBox.
+//! - Tempo sync (Dreist, TempoSync menu, off at first): extracted layers
+//!   timestretch to follow the project tempo from the panel's BPM (saved in
+//!   the `.gsa` they read it from); "Set BPM" also sets the project tempo to
+//!   it (Cancel puts it back).
 //! - Grid mode (Dreist): a slice every 1 bar .. 1/16 of the beat grid from
 //!   Start (GridDivision menu), on the extracted pattern's 16ths exactly.
 //! - Meta data changes [re:168d6a]: BPM 20..1000, Bars 0..1000, Beats
@@ -46,6 +50,10 @@ use crate::{EditorError, err};
 pub const MODES: [&str; 3] = ["Transient", "Divide", "Grid"];
 /// Grid mode's divisions (Dreist): menu text and length in beats.
 pub const GRID_DIVISIONS: [(&str, f64); 5] = [("1 bar", 4.0), ("1/2", 2.0), ("1/4", 1.0), ("1/8", 0.5), ("1/16", 0.25)];
+/// Tempo sync choices (Dreist): button text and menu entry.
+pub const TEMPO_SYNC: [(&str, &str); 3] = [("Off", "Off"), ("Stretch", "Stretch to the project tempo"), ("Set BPM", "Stretch, and set the project tempo")];
+/// Option keeping the tempo sync choice.
+const TEMPO_SYNC_OPTION: &str = "DreistSlicerTempoSync";
 /// Grid mode starts on beats.
 const DEFAULT_GRID_DIVISION: usize = 2;
 const BUCKET: usize = 64;
@@ -90,6 +98,11 @@ pub struct Slicer {
     pub divisions: u32,
     /// Grid mode's division ([`GRID_DIVISIONS`]).
     pub grid_division: usize,
+    /// Tempo sync ([`TEMPO_SYNC`]): 0 off, 1 stretch, 2 stretch and set the
+    /// project tempo.
+    pub tempo_sync: usize,
+    /// The project tempo when the panel opened, while extraction changed it.
+    old_tempo: Option<f64>,
     auto_tempo: bool,
     multi_layer: bool,
     pub(crate) tool: usize,
@@ -207,6 +220,8 @@ impl Slicer {
             sensitivity: DEFAULT_SENSITIVITY,
             divisions: 16,
             grid_division: DEFAULT_GRID_DIVISION,
+            tempo_sync: (crate::options::Options::load().int(TEMPO_SYNC_OPTION, 0).clamp(0, 2)) as usize,
+            old_tempo: None,
             auto_tempo: true,
             multi_layer: false,
             tool: 0,
@@ -325,6 +340,7 @@ impl Slicer {
         self.view = (0, n as u32);
         self.selected = None;
         self.snapshot = Some(model.doc.clone());
+        self.old_tempo = None;
         self.extracted = false;
         self.open = true;
         self.undo.clear();
@@ -492,6 +508,7 @@ impl Slicer {
         }
         let (mode, tool, auto, multi, auto_load) = (self.mode, self.tool, self.auto_tempo, self.multi_layer, self.auto_load);
         let grid_text = GRID_DIVISIONS[self.grid_division.min(GRID_DIVISIONS.len() - 1)].0;
+        let sync_text = TEMPO_SYNC[self.tempo_sync.min(TEMPO_SYNC.len() - 1)].0;
         let (sens, bpm, bars, beats, rex) = (self.sensitivity, self.analysis.bpm, self.analysis.bars, self.analysis.beats, self.rex);
         let Some(o) = app.ctrl_mut(&op) else { return };
         o.visible = open;
@@ -519,6 +536,7 @@ impl Slicer {
                 c.text = format!("{bpm:.2}");
             }
             "ChopDivisionBox" => c.visible = mode == 1,
+            "TempoSync" => c.text = sync_text.into(),
             "GridDivision" => {
                 c.visible = mode == 2;
                 c.text = grid_text.into();
@@ -725,9 +743,10 @@ impl Slicer {
         let frames = self.frames();
         let sr = self.audio.as_ref().map(|a| a.data.sample_rate).unwrap_or(44100.0);
         let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if !load_region(model, e, q, l, &file, s0, s1, frames, sr, &format!("{stem} {}", n + 1)) {
+        if !load_region(model, e, q, l, &file, s0, s1, frames, sr, &format!("{stem} {}", n + 1), self.tempo_sync > 0) {
             return false;
         }
+        self.sync_tempo(model, out);
         self.extracted = true;
         Self::rebuild(model, out);
         true
@@ -771,6 +790,7 @@ impl Slicer {
                     "AutoDetect" => self.auto_tempo = *on,
                     "SliceMode" => app.open_menu(path, MODES.iter().map(|s| s.to_string()).collect(), Some(self.mode)),
                     "GridDivision" => app.open_menu(path, GRID_DIVISIONS.iter().map(|d| d.0.to_string()).collect(), Some(self.grid_division)),
+                    "TempoSync" => app.open_menu(path, TEMPO_SYNC.iter().map(|d| d.1.to_string()).collect(), Some(self.tempo_sync)),
                     "MultiLayersButton" => {
                         self.multi_layer = !self.multi_layer;
                         self.update_pattern();
@@ -796,6 +816,9 @@ impl Slicer {
                                 Self::rebuild(model, out);
                             }
                         }
+                        if let Some(t) = self.old_tempo.take() {
+                            out.push(crate::command::msg(dreist_engine::binding::id::SET_TEMPO, &[], &[t as f32]));
+                        }
                         self.close();
                     }
                     "DoneButton" => {
@@ -806,6 +829,7 @@ impl Slicer {
                             a.slices = self.slices.clone();
                             let _ = a.save(&f.with_extension("gsa"));
                         }
+                        self.old_tempo = None;
                         self.close();
                     }
                     _ => {}
@@ -825,6 +849,15 @@ impl Slicer {
             UiEvent::MenuSelected { anchor, name, index } if self.mine(anchor) && name == "SliceMode" => {
                 self.mode = (*index).min(MODES.len() - 1);
                 self.reslice();
+                true
+            }
+            UiEvent::MenuSelected { anchor, name, index } if self.mine(anchor) && name == "TempoSync" => {
+                self.tempo_sync = (*index).min(TEMPO_SYNC.len() - 1);
+                let mut o = crate::options::Options::load();
+                o.set(TEMPO_SYNC_OPTION, self.tempo_sync);
+                o.save();
+                // The next extraction (now, with Auto load) follows it.
+                self.dirty = true;
                 true
             }
             UiEvent::MenuSelected { anchor, name, index } if self.mine(anchor) && name == "GridDivision" => {
@@ -1124,8 +1157,9 @@ impl Slicer {
         self.pattern = self.sliced_pattern(&blocked);
         let usable: Vec<SlicePoint> = self.slices.iter().filter(|s| !s.deleted).copied().collect();
         // Load `file` with region (s0, s1) into (p, l), reset its envelopes.
+        let stretch = self.tempo_sync > 0;
         let load = |model: &mut Model, p: usize, l: usize, s0: u32, s1: u32, name: &str| {
-            load_region(model, e, p, l, &file, s0, s1, frames, sr, name);
+            load_region(model, e, p, l, &file, s0, s1, frames, sr, name, stretch);
         };
         if what != Extract::Pattern {
             if usable.len() < 2 {
@@ -1181,8 +1215,34 @@ impl Slicer {
                 sp.children.push(t);
             }
         }
+        if what != Extract::Pattern {
+            self.sync_tempo(model, out);
+        }
         self.extracted = true;
         Self::rebuild(model, out);
+    }
+
+    /// Tempo sync after loading slices: the `.gsa` next to the file carries
+    /// the panel's BPM (the tempo stretched layers follow from), and with
+    /// "Set BPM" the project takes it.
+    fn sync_tempo(&mut self, model: &Model, out: &mut Vec<Command>) {
+        if self.tempo_sync == 0 {
+            return;
+        }
+        if let Some(f) = &self.file {
+            let mut a = self.analysis.clone();
+            a.slices = self.slices.clone();
+            let _ = a.save(&f.with_extension("gsa"));
+        }
+        if self.tempo_sync == 2 {
+            let (lo, hi) = dreist_gui::v2ctl::TEMPO_RANGE;
+            let bpm = self.analysis.bpm.clamp(lo, hi);
+            let now = self.snapshot.as_ref().and_then(|d| d.child("TimeInfo", "TimeInfo")).and_then(|t| t.attr("Tempo")).and_then(|v| v.trim().parse().ok()).unwrap_or(model.tempo());
+            if (bpm as f64 - now).abs() > 1e-6 {
+                self.old_tempo.get_or_insert(now);
+            }
+            out.push(crate::command::msg(dreist_engine::binding::id::SET_TEMPO, &[], &[bpm]));
+        }
     }
 
     pub fn draw(&self, r: &Renderer, p: &mut Painter, c: &Ctrl) -> bool {
@@ -1392,9 +1452,10 @@ fn clear_layer(model: &mut Model, e: usize, p: usize, l: usize) {
 }
 
 /// Load `file` with the region `s0..s1` into layer `l` of pad `p` and reset
-/// its envelopes to the region; `name` (if any) names the layer.
+/// its envelopes to the region; `name` (if any) names the layer; with
+/// `stretch` (Dreist's tempo sync) it timestretches to the project tempo.
 #[allow(clippy::too_many_arguments)]
-fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0: u32, s1: u32, frames: u32, sr: f32, name: &str) -> bool {
+fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0: u32, s1: u32, frames: u32, sr: f32, name: &str, stretch: bool) -> bool {
     if !crate::browser::load_sample_into_layer(model, e, p, l, file) {
         return false;
     }
@@ -1404,6 +1465,10 @@ fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0:
         let mut m = Node::new("AudioFileMarkers", Some(nm));
         m.set("StartSample", s0).set("EndSample", s1).set("SampleLength", frames);
         layer.children.push(m);
+    }
+    if stretch {
+        use dreist_formats::params::LayerParam as P;
+        layer.set(P::TimestretchActive.name(), 1.0).set(P::TimestretchTracksBPM.name(), 1.0);
     }
     reset_envelopes(layer, (s1 - s0) as f64, frames as f64, sr);
     layer.set(dreist_formats::params::LayerParam::AmpEnvAttack.name(), 0.1);
@@ -1440,6 +1505,8 @@ mod tests {
             sensitivity: 0.5,
             divisions: 4,
             grid_division: DEFAULT_GRID_DIVISION,
+            tempo_sync: 0,
+            old_tempo: None,
             auto_tempo: false,
             multi_layer: false,
             tool: 0,
@@ -1582,5 +1649,39 @@ mod tests {
         s.slices.sort_by_key(|p| p.start);
         s.update_pattern();
         assert_eq!(s.pattern.hits.iter().map(|h| (h.step, h.shift)).collect::<Vec<_>>(), vec![(0, 0.5), (5, 0.5), (16, 0.5)]);
+    }
+
+    #[test]
+    fn tempo_sync_stretches_chops_and_sets_the_tempo() {
+        let dir = std::env::temp_dir().join(format!("dreist-slicer-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("break.wav");
+        let v = crate::beat::tests::drums(100.0, 2.0 * 4.0 * 60.0 / 100.0, 0.0);
+        dreist_engine::write_wav(&wav, 44100, &v, &v).unwrap();
+        let mut model = Model::new(crate::project::new_document());
+        let mut s = blank();
+        assert!(s.start(&model, &wav));
+        s.mode = 2;
+        s.reslice();
+        let mut out = Vec::new();
+        // Off: the original's layers.
+        s.extract(&mut model, Extract::Both, &mut out);
+        assert_eq!(model.layer_node(0, 0, 0).and_then(|n| n.attr("TimestretchActive")), None);
+        assert!(!wav.with_extension("gsa").exists());
+        s.tempo_sync = 2;
+        out.clear();
+        s.extract(&mut model, Extract::Both, &mut out);
+        let layer = model.layer_node(0, 3, 0).unwrap();
+        assert_eq!((layer.f32("TimestretchActive"), layer.f32("TimestretchTracksBPM")), (Some(1.0), Some(1.0)));
+        assert_eq!(SliceFile::load(&wav.with_extension("gsa")).map(|a| a.bpm.round()), Some(100.0));
+        let tempo = |out: &[Command]| {
+            out.iter().find_map(|c| match c {
+                Command::Message(m) if m.kind == dreist_engine::binding::id::SET_TEMPO => Some(m.value[0]),
+                _ => None,
+            })
+        };
+        assert_eq!(tempo(&out).map(f32::round), Some(100.0));
+        assert_eq!(s.old_tempo, Some(120.0), "Cancel puts the project tempo back");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
