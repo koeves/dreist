@@ -13,6 +13,7 @@
             <CtrlTextBox name="BarsBox" rect="195, 8, 50, 20" displayName="Bars" id="100015" style="DefaultEditBoxStyle" />
             <CtrlTextBox name="BeatsBox" rect="248, 8, 50, 20" displayName="Beats" id="100016" style="DefaultEditBoxStyle" />
             <CtrlButton name="SliceMode" rect="313, 8, 60, 20" displayName="Extraction mode..." id="100008" style="DefaultButtonStyle" text="Transient" />
+            <CtrlButton name="TempoSync" rect="377, 8, 56, 20" displayName="Sync" style="DefaultButtonStyle" text="Off" />
             <CtrlSlider name="Sensitivity" rect="439, 8, 126, 20" ARRight="FNear 305.0000" displayName="Sensitivity" id="100026" realTrackInset="0.3000" style="SliderStyle" />
             <CtrlValueStepper name="ChopDivisionBox" rect="440, 8, 50, 20" displayName="Divisions" id="100011" style="DefaultEditBoxStyle" />
             <CtrlButton name="GridDivision" rect="440, 8, 50, 20" displayName="Grid" style="DefaultButtonStyle" text="1/4" />

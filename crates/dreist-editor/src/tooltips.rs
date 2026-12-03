@@ -167,6 +167,9 @@ impl Editor {
             "StopThresholdSlider" => return below(format!("Stop threshold: {}", db15(v))),
             "PreviewVolume" if !c.display_name.is_empty() => return below(db15_text(&c.display_name, v)),
             // [re:948d61].
+            // Dreist's slicer controls.
+            "GridDivision" => return below("Grid mode: one slice per division of the beat, from the Start marker".into()),
+            "TempoSync" => return below("Extracted slices timestretch to follow the project tempo (Set BPM: the project takes the slicer's BPM)".into()),
             "SliceMode" => return below("If enabled, transients are detected and used to slice the file. If disabled the audio file is divided in to equal sections".into()),
             // [re:6278e9].
             "PrevLocnButton" | "NextLocnButton" => {
