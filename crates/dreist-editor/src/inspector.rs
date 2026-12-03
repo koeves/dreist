@@ -628,9 +628,16 @@ impl Inspector {
                         match c.name.as_str() {
                             "SampleName" => {
                                 c.text = if name.is_empty() { c.attr("placeholder").unwrap_or("").to_string() } else { name.clone() };
-                                // An empty slot reads as a light placeholder on
-                                // the dark table (dark on the selected row).
-                                c.style = if *valid || selected { "DarkTextInvisibleEditBoxStyle" } else { "EmptyLayerTextStyle" }.into();
+                                // Light on the dark table, dark on the selected
+                                // row; an empty slot's placeholder is dimmer.
+                                c.style = if selected {
+                                    "DarkTextInvisibleEditBoxStyle"
+                                } else if *valid {
+                                    "LightTextInvisibleEditBoxStyle"
+                                } else {
+                                    "EmptyLayerTextStyle"
+                                }
+                                .into();
                             }
                             "Mute" => {
                                 c.on = *m;

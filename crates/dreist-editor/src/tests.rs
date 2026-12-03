@@ -2626,7 +2626,14 @@ fn graph_line_fine_erase_and_menu_from_step() {
     ed.app.mods.alt = true;
     ed.handle(&ev(MouseKind::RightDown, f + 8, h));
     ed.app.mods.alt = false;
+    // The menu and its Insert menu fit their items, not the graph's width.
+    let narrow = |ed: &Editor| {
+        let (mw, gw) = (ed.app.menu.as_ref().unwrap().w, ed.app.ctrl(&gp).unwrap().rect.w as f32);
+        assert!(mw < 300.0 && mw < gw / 2.0, "menu {mw} wide, graph {gw}");
+    };
+    narrow(&ed);
     ed.handle(&UiEvent::MenuSelected { anchor: gp.clone(), name: "PatternGraph".into(), index: 12 });
+    narrow(&ed);
     ed.handle(&UiEvent::MenuSelected { anchor: gp.clone(), name: "PatternGraph".into(), index: 0 });
     assert!(vel(&ed, f + 8) < 0.01, "ramp starts at the clicked step");
     assert!((vel(&ed, f + 6) - 0.6).abs() < 0.02, "steps before it untouched");
@@ -4735,4 +4742,144 @@ fn envelope_handle_press_keeps_the_display() {
         assert_eq!(tip(&ed, *hx, *hy).as_ref(), Some(ht), "after pressing {t}, the handle at ({hx}, {hy}) moved");
     }
     ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
+}
+
+#[test]
+fn multitrack_scrolling_stops_at_the_last_track() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.pattern.as_mut().expect("pattern panel").multi = true;
+    let e = ed.model.engine;
+    ed.model.pattern_view[e].v_zoom = 2.0;
+    ed.model.pattern_view[e].v_scroll = 15;
+    let first = ed.model.visible_pads().0;
+    let lay = ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400);
+    // 50 px rows: 8 fit, so the view starts at track 8 and ends at track 15.
+    assert_eq!(lay.first_track, first + 8);
+    ed.model.pattern_view[e].v_scroll = 3;
+    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first + 3);
+    // Everything fits: no scrolling.
+    ed.model.pattern_view[e].v_zoom = 1.0;
+    ed.model.pattern_view[e].v_scroll = 15;
+    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first);
+}
+
+/// A right click anywhere, on every page: a menu for a large area (a grid,
+/// a list, the song or a mixer body) opens at the pointer, sized to its
+/// items, and no right-click menu is wider than 400 px.
+#[test]
+fn right_click_menus_open_at_the_pointer() {
+    use dreist_gui::app::MouseButton;
+    let mut ed = demo_editor("Presets/Hollow.geist").unwrap_or_else(|| Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())).unwrap());
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for (tab, utility) in [(0, 0), (1, 1), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)] {
+        ed.model.editor_tab = tab;
+        ed.model.utility_tab = utility;
+        ed.sync();
+        let _ = ed.render(1.0);
+        let (rw, rh) = ed.app.size();
+        for y in (4..rh).step_by(19) {
+            for x in (4..rw).step_by(23) {
+                let (px, py) = (x as f32, y as f32);
+                for e in ed.app.mouse_move(px, py) {
+                    ed.handle(&e);
+                }
+                for e in ed.app.mouse_down(MouseButton::Right) {
+                    ed.handle(&e);
+                }
+                for e in ed.app.mouse_up(MouseButton::Right) {
+                    ed.handle(&e);
+                }
+                let _ = ed.take_commands();
+                let Some(m) = ed.app.menu.take() else { continue };
+                seen += 1;
+                let anchor = ed.app.ctrl(&m.anchor).cloned().unwrap_or_default();
+                let at = dreist_gui::app::menu_origin((px, py), (m.w, m.height()), (rw as f32, rh as f32));
+                let wide = m.w > 400.0;
+                let away = dreist_gui::app::menu_at_pointer(&anchor) && (m.x, m.y) != at;
+                if wide || away {
+                    bad.push(format!("tab {tab} at ({x},{y}): menu {:?} {}x? at ({},{}) for {} {:?} {:?}", m.items.first(), m.w, m.x, m.y, anchor.name, anchor.class, anchor.rect));
+                }
+                // Out of any modal state the menu left.
+                for e in ed.app.mouse_move(1.0, 1.0) {
+                    ed.handle(&e);
+                }
+                ed.sync();
+            }
+        }
+    }
+    assert!(seen > 0, "no right click opened a menu");
+    bad.dedup_by(|a, b| a.split(": ").nth(1) == b.split(": ").nth(1));
+    assert!(bad.is_empty(), "{} menus:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Dragging a part: the part buttons (previous / next / select pattern) in
+/// the anchor part's top-right corner do not stay behind at the press
+/// position, and every drag frame equals a full render.
+#[test]
+fn song_part_buttons_do_not_stay_behind_a_drag() {
+    use dreist_gui::app::MouseButton;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let body = ed.app.root.path_of("SongBody").unwrap();
+    let (bx, by) = ed.app.origin(&body);
+    let (bx, by) = (bx as f32, by as f32);
+    let send = |ed: &mut Editor, evs: Vec<UiEvent>| {
+        for e in evs {
+            ed.handle(&e);
+        }
+        let _ = ed.take_commands();
+    };
+    // A part on track 1, widened to two bars, then clicked: the anchor.
+    let ev = ed.app.mouse_move(bx + 5.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+    let song = |ed: &Editor| ed.model.doc.children.iter().find(|c| c.class == "SongSequencer").map(dreist_engine::song::Song::from_node).unwrap();
+    let part_end = |ed: &Editor| {
+        let p = song(ed).tracks[0][0].clone();
+        bx + ((p.start + p.length) * 16.0) as f32
+    };
+    let end = part_end(&ed);
+    let ev = ed.app.mouse_move(end - 1.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_move(end + 64.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_move(bx + 10.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+    ed.sync();
+    let buttons = |ed: &Editor| ed.app.root.find("PartSelectPatternButton").filter(|c| c.visible).map(|c| c.rect);
+    let at_rest = buttons(&ed).expect("the clicked part shows its buttons");
+    let _ = ed.render(1.0);
+    // Drag it right step by step: the buttons follow the part or hide.
+    let ev = ed.app.mouse_move(bx + 10.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    for k in 1..=6 {
+        let ev = ed.app.mouse_move(bx + 10.0 + k as f32 * 16.0, by + 30.0);
+        send(&mut ed, ev);
+        ed.animate();
+        let partial = ed.render_frame(1.0).clone();
+        let full = ed.render(1.0);
+        // Equal but for rounding where an edge is drawn twice.
+        let off = partial.data().iter().zip(full.data()).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        assert_eq!(off, 0, "drag step {k}: the frame differs from a full render");
+        if let Some(r) = buttons(&ed) {
+            assert!(r.x != at_rest.x, "drag step {k}: the part buttons stay at the press position");
+        }
+    }
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
 }

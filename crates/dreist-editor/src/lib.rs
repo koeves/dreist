@@ -628,3 +628,5 @@ mod resize_tests;
 mod scroll_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_regress;
