@@ -15,6 +15,7 @@
             <CtrlButton name="SliceMode" rect="313, 8, 60, 20" displayName="Extraction mode..." id="100008" style="DefaultButtonStyle" text="Transient" />
             <CtrlSlider name="Sensitivity" rect="439, 8, 126, 20" ARRight="FNear 305.0000" displayName="Sensitivity" id="100026" realTrackInset="0.3000" style="SliderStyle" />
             <CtrlValueStepper name="ChopDivisionBox" rect="440, 8, 50, 20" displayName="Divisions" id="100011" style="DefaultEditBoxStyle" />
+            <CtrlButton name="GridDivision" rect="440, 8, 50, 20" displayName="Grid" style="DefaultButtonStyle" text="1/4" />
             <CtrlPanel rect="581, 8, 65, 20" ARLeft="FFar 289.0000" ARRight="FFar 65.0000" style="InvisibleStyle">
                 <CtrlButton name="MultiLayersButton" rect="0, 0, 65, 20" displayName="Put slices beyond 64 on extra layers" id="100000" style="DefaultButtonStyle" text="Use layers" />
             </CtrlPanel>
