@@ -5001,3 +5001,26 @@ fn a_new_window_restores_the_last_view() {
     assert!(b.auto_load && b.slice_mode && b.preview_mode);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The browser opens where any browser was last and keeps the Preview,
+/// Auto load and Slice buttons ([re:291f90] [re:26dff0]); all three
+/// start off until changed.
+#[test]
+fn browsers_start_where_the_last_one_was() {
+    let Some(mut ed) = blank_editor() else { return };
+    {
+        let b = ed.browser.as_ref().unwrap();
+        assert!(!b.preview_mode && !b.slice_mode && !b.auto_load);
+    }
+    let dir = std::env::temp_dir().join(format!("dreist-last-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    ed.browser.as_mut().unwrap().browse(dir.clone());
+    let page = ed.browser.as_ref().unwrap().page().to_vec();
+    let button = ed.app.ctrl(&page).and_then(|c| c.path_of("AutoAllocateButton")).map(|p| [page.clone(), p].concat()).unwrap();
+    ed.handle(&UiEvent::Clicked { path: button, name: "AutoAllocateButton".into(), id: 0, on: true });
+    let Some(next) = blank_editor() else { return };
+    let b = next.browser.as_ref().unwrap();
+    assert_eq!(b.dir.as_deref(), Some(dir.as_path()));
+    assert!(b.auto_load);
+    let _ = std::fs::remove_dir_all(dir);
+}
