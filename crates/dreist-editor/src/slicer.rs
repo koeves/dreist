@@ -276,7 +276,6 @@ impl Slicer {
                 (lo, hi)
             })
             .collect();
-        let gsa = file.with_extension("gsa");
         let mut analysis = match &rex_c {
             Some(c) => {
                 let mut a = SliceFile::new(n as u32);
@@ -287,7 +286,7 @@ impl Slicer {
             }
             // No `.gsa` ([re:3df5f2]): a fresh analysis whose tempo, bars and
             // beats are guessed from the length or the file name.
-            None => SliceFile::load(&gsa).unwrap_or_else(|| {
+            None => SliceFile::load_for(file).unwrap_or_else(|| {
                 let mut a = SliceFile::analyze(&data.left, data.right.as_deref());
                 (a.bpm, a.bars, a.beats, _) = dreist_engine::engine::guess_key_data(n as u32, data.sample_rate, Some(file));
                 a
@@ -732,10 +731,11 @@ impl Slicer {
                     "DoneButton" => {
                         out.push(crate::command::msg(dreist_engine::binding::id::STOP_PREVIEW, &[], &[]));
                         if let Some(f) = &self.file {
-                            // The analysis is saved next to the audio file.
+                            // The analysis is saved next to the audio file
+                            // (or in the settings folder, as the option says).
                             let mut a = self.analysis.clone();
                             a.slices = self.slices.clone();
-                            let _ = a.save(&f.with_extension("gsa"));
+                            let _ = a.save_for(f);
                         }
                         self.close();
                     }
