@@ -278,10 +278,27 @@ const HISTORY_KEPT: usize = 100;
 /// a busy test machine still decodes within the press.
 const PREVIEW_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 250 } else { 8 });
 
+/// The browser's place and toggles ([`Browser::view_state`]): a plugin
+/// window closed and opened again shows the same folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserView {
+    dir: Option<PathBuf>,
+    history: Vec<PathBuf>,
+    future: Vec<PathBuf>,
+    selected: Option<usize>,
+    scroll: usize,
+    auto_load: bool,
+    slice_mode: bool,
+    preview_mode: bool,
+    preview_volume: f32,
+    preview_output: usize,
+    folded: Vec<&'static str>,
+}
+
 pub struct Browser {
     page: Vec<usize>,
     sources: Vec<Source>,
-    dir: Option<PathBuf>,
+    pub(crate) dir: Option<PathBuf>,
     pub(crate) entries: Vec<Entry>,
     /// The listing before the View filter.
     all: Vec<Entry>,
@@ -317,11 +334,11 @@ pub struct Browser {
     future: Vec<PathBuf>,
     pub(crate) auto_load: bool,
     /// `SliceModeButton`: audio files open the slicer instead of loading.
-    slice_mode: bool,
+    pub(crate) slice_mode: bool,
     /// Audio file the slicer should open (taken by the editor).
     pub slice_request: Option<PathBuf>,
     /// `PreviewButton`: audio files preview when clicked.
-    preview_mode: bool,
+    pub(crate) preview_mode: bool,
     preview_volume: f32,
     /// The listing is search results for these terms.
     search: Option<String>,
@@ -1053,6 +1070,39 @@ impl Browser {
             b.go(d, false);
         }
         Ok(b)
+    }
+
+    /// What the browser shows, for the next window of this plugin instance.
+    pub fn view_state(&self) -> BrowserView {
+        let mut folded: Vec<&'static str> = self.folded.iter().copied().collect();
+        folded.sort_unstable();
+        BrowserView {
+            dir: self.dir.clone(),
+            history: self.history.clone(),
+            future: self.future.clone(),
+            selected: self.selected,
+            scroll: self.scroll,
+            auto_load: self.auto_load,
+            slice_mode: self.slice_mode,
+            preview_mode: self.preview_mode,
+            preview_volume: self.preview_volume,
+            preview_output: self.preview_output,
+            folded,
+        }
+    }
+
+    /// Show what [`Browser::view_state`] kept.
+    pub fn restore_view(&mut self, v: &BrowserView) {
+        (self.auto_load, self.slice_mode, self.preview_mode) = (v.auto_load, v.slice_mode, v.preview_mode);
+        (self.preview_volume, self.preview_output) = (v.preview_volume, v.preview_output);
+        self.folded = v.folded.iter().copied().collect();
+        self.sources = sources(&self.favourites, &self.searches, &self.shortlists, &self.folded);
+        if let Some(d) = &v.dir {
+            self.go(d.clone(), false);
+        }
+        (self.history, self.future) = (v.history.clone(), v.future.clone());
+        self.selected = v.selected.filter(|&i| i < self.entries.len());
+        self.scroll = v.scroll.min(self.entries.len().saturating_sub(1));
     }
 
     /// Pads track browser: show `dir` unless it is already shown.
