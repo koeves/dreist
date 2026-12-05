@@ -301,6 +301,11 @@ impl Editor {
             changed |= self.tools_help_menu(ev);
             changed |= self.text_commit(ev);
             if let Some(f) = self.browser.as_mut().and_then(|b| b.slice_request.take()) {
+                // The panel's own region preview stops, unless the browser
+                // just started the new file's (one preview voice).
+                if self.slicer.open && self.slicer.previewing() && !self.outbox.iter().any(|c| matches!(c, Command::Preview(Some(_)))) {
+                    self.outbox.push(crate::command::msg(dreist_engine::binding::id::STOP_PREVIEW, &[], &[]));
+                }
                 self.slicer.auto_load = self.browser.as_ref().is_some_and(|b| b.auto_load());
                 changed |= self.slicer.start(&self.model, &f);
                 self.slicer.flush(&mut self.model, &mut self.outbox);
