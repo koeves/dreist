@@ -317,11 +317,11 @@ pub struct Browser {
     future: Vec<PathBuf>,
     pub(crate) auto_load: bool,
     /// `SliceModeButton`: audio files open the slicer instead of loading.
-    slice_mode: bool,
+    pub(crate) slice_mode: bool,
     /// Audio file the slicer should open (taken by the editor).
     pub slice_request: Option<PathBuf>,
     /// `PreviewButton`: audio files preview when clicked.
-    preview_mode: bool,
+    pub(crate) preview_mode: bool,
     preview_volume: f32,
     /// The listing is search results for these terms.
     search: Option<String>,
@@ -1716,11 +1716,19 @@ impl Browser {
         }
     }
 
-    /// Whether a press on this entry previews it (Preview on, Auto load
-    /// off, not a file the slicer takes; [re:8e7ba7]).
-    fn previews_on_press(&self, en: &Entry) -> bool {
+    /// Whether the slicer takes this entry (Slice on, an audio file in a
+    /// folder that allows slicing).
+    fn slices(&self, en: &Entry) -> bool {
         let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && self.preview_mode && !self.auto_load && dreist_engine::audio::is_supported(&ext) && !(self.slice_mode && en.path.parent().is_none_or(slicing_allowed))
+        !en.dir && self.slice_mode && dreist_engine::audio::is_supported(&ext) && en.path.parent().is_none_or(slicing_allowed)
+    }
+
+    /// Whether a press on this file acts on it ([re:29be50]): it loads
+    /// (Auto load, or Slice where the slicer takes it) or previews (Preview,
+    /// an audio file).
+    fn acts_on_press(&self, en: &Entry) -> bool {
+        let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        !en.dir && (self.auto_load || self.slices(en) || self.preview_mode && dreist_engine::audio::is_supported(&ext))
     }
 
     #[cfg(test)]
@@ -1845,11 +1853,21 @@ impl Browser {
                     out.push(model.rebuild_command());
                 }
             }
-            e if dreist_engine::audio::is_supported(e) && self.slice_mode && en.path.parent().is_none_or(slicing_allowed) => self.slice_request = Some(en.path),
+            // [re:271b80]: Slice opens the slicer on the file, Preview
+            // also plays it; Auto load loads it, then Preview plays it.
+            e if dreist_engine::audio::is_supported(e) && self.slices(&en) => {
+                if self.preview_mode {
+                    self.preview(&en.path, out);
+                }
+                self.slice_request = Some(en.path);
+            }
             e if dreist_engine::audio::is_supported(e) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
             e if dreist_engine::audio::is_supported(e) => {
                 load_sample_into_doc(model, &en.path);
                 out.push(model.rebuild_command());
+                if self.preview_mode {
+                    self.preview(&en.path, out);
+                }
             }
             _ => return false,
         }
@@ -2075,7 +2093,7 @@ impl Browser {
                 // press turned into a drag.
                 if again || self.entries[i].dir {
                     self.pending_open = Some(i);
-                } else if self.auto_load || self.previews_on_press(&self.entries[i]) {
+                } else if self.acts_on_press(&self.entries[i]) {
                     // Selecting a file loads (Auto load) or previews it
                     // (Preview) on the press.
                     self.open(i, model, out);
@@ -2175,7 +2193,8 @@ impl Browser {
                         let cur = self.selected.unwrap_or(0);
                         let i = if name == "NextFileButton" { (cur + 1).min(n - 1) } else { cur.saturating_sub(1) };
                         self.selected = Some(i);
-                        if (self.auto_load || self.preview_mode) && !self.entries[i].dir {
+                        let en = &self.entries[i];
+                        if (self.auto_load || self.preview_mode || self.slices(en)) && !en.dir {
                             self.open(i, model, out);
                         }
                     }
