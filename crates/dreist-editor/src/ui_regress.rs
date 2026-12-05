@@ -360,3 +360,80 @@ fn song_work(d: &mut Driver<Hosted>) {
         d.cmd_key("z");
     }
 }
+
+/// Picks the open menu's item ending with `label` (its first enabled item
+/// for an empty `label`), as a click on it would.
+fn pick_menu(d: &mut Driver<Hosted>, label: &str) {
+    let Some(m) = d.app().menu.clone() else { panic!("no menu open for {label:?}") };
+    let i = m.items.iter().position(|s| if label.is_empty() { !s.is_empty() && !s.starts_with('(') && !s.starts_with(dreist_gui::menu::DISABLED) } else { s.ends_with(label) });
+    let i = i.unwrap_or_else(|| panic!("{label:?} in {:?}", m.items));
+    let name = d.app().ctrl(&m.anchor).map(|c| c.overload.clone()).unwrap_or_default();
+    d.step(format!("pick menu item {:?}", m.items[i]));
+    d.app().menu = None;
+    d.s.event(&UiEvent::MenuSelected { anchor: m.anchor, name, index: i });
+    d.frame();
+}
+
+/// The browser control `name` on the browser page.
+fn browser_ctrl(d: &mut Driver<Hosted>, name: &str) -> Vec<usize> {
+    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
+    let rel = d.app().ctrl(&page).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"));
+    [page, rel].concat()
+}
+
+/// Dreist #166 / #170: a plugin window closed and opened again shows the
+/// same browser folder, toggles and tab; the pad menu's "Open parent folder
+/// in browser" shows the sample's folder.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_view_survives_a_new_window() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("reopen");
+    let Some(mut d) = driver(1.0) else { return };
+    let pad = {
+        let app = d.app();
+        app.root.path_of("PadsMatrix").map(|m| [m, vec![0]].concat()).expect("pads")
+    };
+    let (x, y) = d.centre(&pad);
+    d.step("drop a sample on pad 1");
+    d.drop_files(x, y, vec![files[1].clone()]);
+    d.step("pad menu");
+    d.right_click(&pad);
+    pick_menu(&mut d, "Open parent folder in browser... ▸");
+    pick_menu(&mut d, "");
+    assert_eq!(d.s.ed.browser.as_ref().unwrap().dir.as_deref(), Some(dir.as_path()), "the pad's folder");
+    assert_eq!(d.s.ed.model.utility_tab, 0, "the Browser tab");
+    for name in ["PreviewButton", "SliceModeButton"] {
+        let b = browser_ctrl(&mut d, name);
+        d.step(format!("click {name}"));
+        d.click(&b);
+    }
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    d.step("click browser row 2");
+    d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * 2.0, MouseButton::Left);
+    let view = d.s.ed.view_state();
+    d.assert_clean();
+    // The next window of the same instance.
+    let Some(mut e) = driver(1.0) else { return };
+    e.step("restore the last window's view");
+    e.s.ed.restore_view(&view);
+    e.frame();
+    {
+        let b = e.s.ed.browser.as_ref().unwrap();
+        assert_eq!(b.dir.as_deref(), Some(dir.as_path()), "the folder");
+        assert!(b.preview_mode && b.slice_mode, "the toggles");
+        assert_eq!(b.selection(), vec![2], "the selected row");
+    }
+    for name in ["PreviewButton", "SliceModeButton"] {
+        let b = browser_ctrl(&mut e, name);
+        let on = e.app().ctrl(&b).is_some_and(|c| c.on);
+        assert!(on, "{name} shows on");
+    }
+    let list = find(&mut e, "BrowserFileList").expect("file list");
+    let r = e.app().abs_rect(&list);
+    e.step("click browser row 0 in the new window");
+    e.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0, MouseButton::Left);
+    e.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}

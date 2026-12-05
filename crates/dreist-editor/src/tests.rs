@@ -4948,3 +4948,79 @@ fn song_timeline_jumps_while_playing() {
     let ev = ed.app.mouse_up(MouseButton::Left);
     assert!(jumps(&mut ed, ev).is_empty());
 }
+
+/// "Open parent folder in browser" shows the layer sample's folder on the
+/// Browser tab.
+#[test]
+fn pad_menu_opens_the_samples_folder_in_the_browser() {
+    let Some(mut ed) = blank_editor() else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-parent-{}", std::process::id())).join("Loops (128 BPM)");
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("a.wav");
+    std::fs::write(&wav, b"").unwrap();
+    let e = ed.model.engine;
+    ed.model.layer_mut(e, 0, 0).set("AudioFileName", wav.to_string_lossy().as_ref());
+    ed.model.utility_tab = 1;
+    ed.sync();
+    let path = pad_menu_pick(&mut ed, 0, "Open parent folder in browser... ▸");
+    let items = ed.app.menu.as_ref().expect("layer menu").items.clone();
+    let i = items.iter().position(|s| !s.starts_with('(') && !s.is_empty()).unwrap_or_else(|| panic!("{items:?}"));
+    ed.handle(&UiEvent::MenuSelected { anchor: path, name: "EditorPad".into(), index: i });
+    assert_eq!(ed.browser.as_ref().unwrap().dir.as_deref(), Some(dir.as_path()));
+    assert_eq!(ed.model.utility_tab, 0);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// A plugin window closed and opened again shows the same tabs, pad and
+/// browser folder, with the browser's toggles as they were.
+#[test]
+fn a_new_window_restores_the_last_view() {
+    let Some(mut ed) = blank_editor() else { return };
+    let root = std::env::temp_dir().join(format!("dreist-view-{}", std::process::id()));
+    let dir = root.join(".ACS1 Loops (128 BPM)");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("b.wav"), b"").unwrap();
+    std::fs::write(dir.join("a.wav"), b"").unwrap();
+    ed.browser.as_mut().unwrap().browse(root.clone());
+    ed.browser.as_mut().unwrap().browse(dir.clone());
+    {
+        let b = ed.browser.as_mut().unwrap();
+        (b.auto_load, b.slice_mode, b.preview_mode) = (true, true, true);
+    }
+    ed.model.editor_tab = 2;
+    ed.model.pad[0] = 5;
+    let v = ed.view_state();
+    let Some(mut fresh) = blank_editor() else { return };
+    fresh.restore_view(&v);
+    assert_eq!(fresh.model.editor_tab, 2);
+    assert_eq!(fresh.model.pad[0], 5);
+    let b = fresh.browser.as_ref().unwrap();
+    assert_eq!(b.dir.as_deref(), Some(dir.as_path()));
+    assert_eq!(b.previous_location(), Some(root.as_path()));
+    assert_eq!(b.entries.len(), 2);
+    assert!(b.auto_load && b.slice_mode && b.preview_mode);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The browser opens where any browser was last and keeps the Preview,
+/// Auto load and Slice buttons ([re:291f90] [re:26dff0]); all three
+/// start off until changed.
+#[test]
+fn browsers_start_where_the_last_one_was() {
+    let Some(mut ed) = blank_editor() else { return };
+    {
+        let b = ed.browser.as_ref().unwrap();
+        assert!(!b.preview_mode && !b.slice_mode && !b.auto_load);
+    }
+    let dir = std::env::temp_dir().join(format!("dreist-last-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    ed.browser.as_mut().unwrap().browse(dir.clone());
+    let page = ed.browser.as_ref().unwrap().page().to_vec();
+    let button = ed.app.ctrl(&page).and_then(|c| c.path_of("AutoAllocateButton")).map(|p| [page.clone(), p].concat()).unwrap();
+    ed.handle(&UiEvent::Clicked { path: button, name: "AutoAllocateButton".into(), id: 0, on: true });
+    let Some(next) = blank_editor() else { return };
+    let b = next.browser.as_ref().unwrap();
+    assert_eq!(b.dir.as_deref(), Some(dir.as_path()));
+    assert!(b.auto_load);
+    let _ = std::fs::remove_dir_all(dir);
+}
