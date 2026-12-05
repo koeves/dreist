@@ -279,6 +279,15 @@ impl PadMenu {
         app.open_menu(anchor, labels, None);
     }
 
+    /// A layer sub menu (the layers an item acts on): at the pointer,
+    /// over the item that opened it, not back under the pad.
+    fn show_sub(&mut self, app: &mut App, anchor: &[usize], pad: usize, items: Vec<(String, PadAction, bool)>) {
+        self.show(app, anchor, pad, items);
+        if let Some(m) = app.menu.take() {
+            app.open_menu_at_pointer(anchor, m.items, m.checked);
+        }
+    }
+
     /// `ConstructPadMenu` for pad `p`. With other pads selected too the
     /// original drops cut/copy/paste, the layer, rename, move and sample
     /// items, and "Clear pad" stays disabled (its enable flag is only set by
@@ -371,7 +380,7 @@ impl PadMenu {
             PadAction::None => Outcome::default(),
             PadAction::ClearLayerMenu => {
                 let items = layer_items(model, &PadAction::ClearLayer, true);
-                self.show(app, anchor, p, items);
+                self.show_sub(app, anchor, p, items);
                 Outcome::default()
             }
             PadAction::PathMenu | PadAction::ParentMenu | PadAction::RevealMenu | PadAction::SaveMenu => {
@@ -382,7 +391,7 @@ impl PadMenu {
                     _ => &PadAction::Reveal,
                 };
                 let items = layer_items(model, f, false);
-                self.show(app, anchor, p, items);
+                self.show_sub(app, anchor, p, items);
                 Outcome::default()
             }
             PadAction::SwapMenu | PadAction::CopyMenu | PadAction::MoveMenu => {
