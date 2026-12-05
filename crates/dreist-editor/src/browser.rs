@@ -1230,9 +1230,9 @@ impl Browser {
                 false
             }
             NavAction::ConfirmDelete => {
+                let places = dreist_engine::gsa::places();
                 for e in list(&dir).into_iter().filter(|e| !e.dir) {
-                    let g = e.path.with_extension("gsa");
-                    if g.exists() {
+                    for g in places.existing(&e.path) {
                         let _ = std::fs::remove_file(g);
                     }
                 }
@@ -1482,7 +1482,7 @@ impl Browser {
         let files_only = !sel.is_empty() && sel.iter().all(|e| !e.dir);
         let folders_only = !sel.is_empty() && sel.iter().all(|e| e.dir);
         let mut v = vec![("Select all".to_string(), FileAction::SelectAll), (String::new(), FileAction::None)];
-        let gsa = entry.as_ref().is_some_and(|e| e.path.with_extension("gsa").exists());
+        let gsa = entry.as_ref().is_some_and(|e| dreist_engine::gsa::places().find(&e.path).is_some());
         v.push((item("Delete slice information", gsa), FileAction::DeleteSliceInfo));
         v.push(("Delete all slice information in this folder".into(), FileAction::DeleteAllSliceInfo));
         if let (Some(d), false) = (&self.dir, listing) {
@@ -1567,9 +1567,9 @@ impl Browser {
             // [re:0b8b32]: every selected row's `.gsa`.
             FileAction::ConfirmDelete { all } => {
                 let files: Vec<PathBuf> = if all { self.entries.iter().filter(|e| !e.dir).map(|e| e.path.clone()).collect() } else { self.menu_targets().into_iter().map(|e| e.path).collect() };
+                let places = dreist_engine::gsa::places();
                 for f in files {
-                    let g = f.with_extension("gsa");
-                    if g.exists() {
+                    for g in places.existing(&f) {
                         let _ = std::fs::remove_file(g);
                     }
                 }

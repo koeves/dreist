@@ -32,6 +32,24 @@ impl Editor {
         }
     }
 
+    /// The slice info option's menu item, checked while on.
+    fn slice_info_item(&self) -> String {
+        let label = "Keep slice info in the settings folder";
+        if self.modals.options.bool(options::SLICE_INFO_OPTION, false) { format!("{}{label}", dreist_gui::menu::CHECK) } else { label.into() }
+    }
+
+    /// Slice info (`.gsa`) saved from now on goes to the settings folder's
+    /// `Slice Info` instead of next to the samples, or back; files already
+    /// saved stay where they are and are still read.
+    pub(crate) fn toggle_slice_info(&mut self) {
+        let on = !self.modals.options.bool(options::SLICE_INFO_OPTION, false);
+        self.modals.options.set(options::SLICE_INFO_OPTION, on);
+        if !cfg!(test) {
+            self.modals.options.save();
+            dreist_engine::gsa::configure(options::slice_info_places(&self.modals.options));
+        }
+    }
+
     /// The diagnostics export (`dreist_engine::diag::export`): the log's
     /// report with the settings, to a file shown in the file manager or to
     /// the clipboard. Paths outside the settings and log folders are left
@@ -83,7 +101,8 @@ impl Editor {
         // [re:4139f8]: the last item is the check for option
         // `SaveSamplesWithChunks`.
         let embed = if project::embed_samples() { format!("{}Save samples with presets", dreist_gui::menu::CHECK) } else { "Save samples with presets".into() };
-        let tools: [&str; 11] = ["Preferences", "", &reset, "Save as default preset", "Clear default preset", "", "Find missing files...", "", "Export as audio...", "", &embed];
+        let keep = self.slice_info_item();
+        let tools: [&str; 12] = ["Preferences", "", &reset, "Save as default preset", "Clear default preset", "", "Find missing files...", "", "Export as audio...", "", &embed, &keep];
         let perf = if self.perf_shown() { "Hide CPU and memory" } else { "Show CPU and memory" };
         let power = self.power_hold_item();
         let mut help: Vec<&str> = vec!["About", "", "Reset UI size to default", "Reset UI scale to 100%", "Show MIDI Console", perf, "", "Export diagnostics...", "Copy diagnostics"];
@@ -125,6 +144,7 @@ impl Editor {
                         o.set("SaveSamplesWithChunks", !project::embed_samples());
                         o.save();
                     }
+                    11 => self.toggle_slice_info(),
                     _ => {}
                 }
                 true
