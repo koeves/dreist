@@ -484,6 +484,7 @@ impl Plugin for DreistPlugin {
         if let Ok(mut s) = self.bridge.state.try_lock() {
             s.playing = engine.is_playing();
             s.song_pos = s.playing.then(|| engine.song_position());
+            s.preview_pos = engine.preview_playback();
             s.host_loop = engine.host_loop_active();
             hand_over(&mut s.editor_messages, &mut engine.editor_messages);
             for m in engine.automation_out.drain(..) {

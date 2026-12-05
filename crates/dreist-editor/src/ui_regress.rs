@@ -360,3 +360,50 @@ fn song_work(d: &mut Driver<Hosted>) {
         d.cmd_key("z");
     }
 }
+
+/// The slicer's play position (#165): a browser preview of the slicer's
+/// file moves the marker frame by frame, another sample or the end of the
+/// preview takes it away, and each move repaints only its strips.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_play_position_repaints() {
+    for scale in [1.0f32, 2.0, 1.5] {
+        let (dir, files) = samples(&format!("slicer-play-{scale}"));
+        let Some(mut d) = driver(scale) else { return };
+        let file = files[1].clone();
+        d.step("open the slicer on a sample");
+        assert!(d.s.ed.open_slicer(&file), "slicer opens");
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(600) {
+            // The slide in, advanced as the window host advances it.
+            for ev in d.app().animate() {
+                d.s.ed.handle(&ev);
+            }
+            d.frame();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let wave = find(&mut d, "SliceWaveEditor").expect("slice view");
+        assert!(d.app().shown(&wave) && d.app().abs_rect(&wave).y >= 0, "the slice view has slid in");
+        let ptr = 0x1000usize;
+        if let Some(b) = d.s.ed.browser.as_mut() {
+            b.previewed = Some((ptr, file.clone()));
+        }
+        for f in (0..24000u32).step_by(700) {
+            d.step(format!("preview at frame {f}"));
+            d.s.ed.set_preview_position(Some((ptr, f)));
+            d.frame();
+            assert_eq!(d.s.ed.slicer.play, Some(f), "marker at {f}");
+        }
+        d.step("another sample previews");
+        d.s.ed.set_preview_position(Some((ptr + 8, 500)));
+        d.frame();
+        d.step("back to the slicer's sample");
+        d.s.ed.set_preview_position(Some((ptr, 900)));
+        d.frame();
+        d.step("the preview ends");
+        d.s.ed.set_preview_position(None);
+        d.frame();
+        let _ = std::fs::remove_dir_all(&dir);
+        d.assert_clean();
+    }
+}

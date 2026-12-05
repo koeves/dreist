@@ -69,7 +69,7 @@ pub struct Slicer {
     shown: bool,
     closing: bool,
     pub open: bool,
-    file: Option<PathBuf>,
+    pub(crate) file: Option<PathBuf>,
     audio: Option<Audio>,
     /// All analysed slices (the `.gsa` / detector output).
     pub(crate) analysis: SliceFile,
@@ -96,6 +96,8 @@ pub struct Slicer {
     pub pattern: SlicedPattern,
     /// PreviewWave / LoopPreview button states.
     previewing: bool,
+    /// The preview voice's frame while it plays this file ([re:34a990]).
+    pub(crate) play: Option<u32>,
     loop_preview: bool,
     /// A REX file: its own slices and tempo (Sensitivity and BPM disabled,
     /// [re:4cb63d] / meta data from the file
@@ -202,6 +204,7 @@ impl Slicer {
             extracted: false,
             pattern: SlicedPattern { steps: 16, hits: Vec::new() },
             previewing: false,
+            play: None,
             loop_preview: false,
             rex: false,
             auto_load: false,
@@ -520,6 +523,24 @@ impl Slicer {
     fn frame_at(&self, x: f32, w: f32) -> u32 {
         let (a, b) = self.view;
         (a as f64 + (x.max(0.0) / w.max(1.0)) as f64 * (b - a) as f64) as u32
+    }
+
+    /// Whether the preview voice's sample at `ptr` is this file: the
+    /// slicer's own audio, or the browser's preview of the same file.
+    pub fn plays(&self, ptr: usize, browser: Option<&(usize, PathBuf)>) -> bool {
+        self.open && (self.audio.as_ref().is_some_and(|a| std::sync::Arc::as_ptr(&a.data) as usize == ptr) || browser.is_some_and(|(p, f)| *p == ptr && self.file.as_ref() == Some(f)))
+    }
+
+    /// Move the play position ([re:3cdd80]); the strips to repaint around
+    /// the old and new positions (absolute), none when it did not move.
+    pub fn set_play(&mut self, app: &App, frame: Option<u32>) -> Vec<Rect> {
+        if self.play == frame {
+            return Vec::new();
+        }
+        let old = std::mem::replace(&mut self.play, frame);
+        let Some(path) = self.overlay.as_ref().and_then(|o| app.ctrl(o).and_then(|c| by_overload(c, "SliceWaveEditor")).map(|p| [o.clone(), p].concat())) else { return Vec::new() };
+        let r = app.abs_rect(&path);
+        [old, frame].into_iter().flatten().map(|f| self.x_of(f, r.w as f32).round() as i32).filter(|&x| (0..=r.w).contains(&x)).map(|x| Rect::new(r.x + x - 2, r.y, 5, r.h)).collect()
     }
 
     fn x_of(&self, frame: u32, w: f32) -> f32 {
@@ -1161,6 +1182,12 @@ impl Slicer {
                     p.fill_ellipse(RectF::new(x - 6.0, st, 12.0, 12.0), col);
                     p.fill_ellipse(RectF::new(x - 4.0, st + 2.0, 8.0, 8.0), Colour::BLACK);
                 }
+                // The play position while the preview voice plays this file
+                // ([re:3cdd80]).
+                if let Some(f) = self.play.filter(|&f| f >= v0 && f < v1) {
+                    let x = self.x_of(f, w).floor() + 0.5;
+                    p.line(x, top, x, h, s.colour("WaveDisplayStyle", "colPlaybackMarker", Colour::WHITE), 1.0);
+                }
                 let line = s.colour("WaveDisplayStyle", "colBorder", Colour::rgba(40, 40, 40, 255));
                 for (i, sl) in self.slices.iter().enumerate() {
                     if sl.deleted || sl.start < v0 || sl.start >= v1 {
@@ -1280,6 +1307,11 @@ fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0:
     true
 }
 
+/// The path (below `c`) of the first control with this overload.
+fn by_overload(c: &Ctrl, overload: &str) -> Option<Vec<usize>> {
+    c.children.iter().enumerate().find_map(|(i, k)| if k.overload == overload { Some(vec![i]) } else { by_overload(k, overload).map(|p| [vec![i], p].concat()) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1318,6 +1350,7 @@ mod tests {
             extracted: false,
             pattern: SlicedPattern { steps: 16, hits: Vec::new() },
             previewing: false,
+            play: None,
             loop_preview: false,
             rex: false,
             auto_load: false,
