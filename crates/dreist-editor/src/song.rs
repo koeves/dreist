@@ -12,7 +12,8 @@
 //! - The blackout overlay (`SongPanelBlackoutPanelStyle`) covers the tracks
 //!   while song mode is off.
 //!
-//! Edits post `e_songAddPart` 0x119 [track] [start, length, pattern],
+//! Edits swap prepared tracks to insert parts (the raw-message form is
+//! `e_songAddPart` 0x119 [track] [start, length, pattern]) and post
 //! `e_songDeletePart` 0x11a [track] [time] and `e_songSetActive` 0x117
 //! (payloads are objects in the original; the port uses QN times).
 
@@ -56,6 +57,8 @@ struct Op {
     /// Song and selection when the operation started.
     snapshot: Song,
     saved: BTreeSet<(usize, i64)>,
+    /// The pressed part (track, start): the anchor of the part buttons.
+    part: Option<(usize, i64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,6 +115,9 @@ pub struct SongPanel {
     /// Timeline drag: operation 13 loop start, 14 loop end, 15 move loop,
     /// 16 marker; with the grab QN and the loop at the start.
     timeline: Option<(u8, f64, f64, f64)>,
+    /// Marker position last sent as the current time during a timeline
+    /// press while the song plays: mouse up jumps there once if it moved.
+    jumped: Option<f64>,
     body_w: std::cell::Cell<f32>,
     /// Song recording ([re:463c61]: one part per track being
     /// recorded, with whether the song played when it started) and the
@@ -256,6 +262,7 @@ impl SongPanel {
             menu: None,
             marker: 0.0,
             timeline: None,
+            jumped: None,
             body_w: std::cell::Cell::new(800.0),
             rec_state: 0,
             recording: Default::default(),
@@ -289,6 +296,7 @@ impl SongPanel {
         let sel = op.saved.clone();
         let snapq = self.snap_qn();
         let picked = selected_parts(&op.snapshot, &sel);
+        let mut anchor = op.part;
         match op.kind {
             OpKind::Band(keep) => {
                 let r = RectF::new(op.x0.min(x), op.y0.min(y), (x - op.x0).abs(), (y - op.y0).abs());
@@ -319,6 +327,10 @@ impl SongPanel {
                 for (t, p) in &picked {
                     let np = SongPart { start: quantize_round(p.start + d), ..p.clone() };
                     new_sel.insert((*t, key(np.start)));
+                    // The part buttons follow the pressed part.
+                    if op.part == Some((*t, key(p.start))) {
+                        anchor = Some((*t, key(np.start)));
+                    }
                     song.add_part(*t, np);
                 }
                 self.selected = new_sel;
@@ -334,6 +346,10 @@ impl SongPanel {
                     let np = SongPart { start: quantize_round(p.start + d), length: p.length - d, phase: phase_mod(p.phase + d, cycle), ..p.clone() };
                     song.tracks[*t].retain(|q| key(q.start) != key(p.start));
                     new_sel.insert((*t, key(np.start)));
+                    // The part buttons follow the pressed part.
+                    if op.part == Some((*t, key(p.start))) {
+                        anchor = Some((*t, key(np.start)));
+                    }
                     song.add_part(*t, np);
                 }
                 self.selected = new_sel;
@@ -357,6 +373,7 @@ impl SongPanel {
                 }
             }
         }
+        self.anchor = anchor;
         self.working = Some(song);
     }
 
@@ -436,7 +453,9 @@ impl SongPanel {
             let (px, py) = app.origin(&self.page);
             Some((bx - px, by - py, row_h(c)))
         });
-        let song = song_of(model);
+        // While parts are moved or resized: the song being edited.
+        let committed = song_of(model);
+        let song = self.working.as_ref().unwrap_or(&committed);
         let part = self.anchor.and_then(|(t, k)| song.tracks.get(t).and_then(|ps| ps.iter().find(|p| key(p.start) == k)).map(|p| (t, p.clone())));
         let Some(page) = app.ctrl_mut(&self.page) else { return };
         let widths: Vec<i32> = ["PartPrevPatternButton", "PartNextPatternButton", "PartSelectPatternButton"].iter().map(|n| page.find(n).map(|c| c.rect.w).unwrap_or(10)).collect();
@@ -664,6 +683,8 @@ impl SongPanel {
                                 }
                                 _ => {
                                     self.marker = snap(qn);
+                                    // While playing only the marker follows the drag:
+                                    // mouse up jumps once, no resync per step.
                                     if song_of(model).active && !model.playing {
                                         out.push(msg(id::SET_CURRENT_TIME, &[], &[self.marker as f32]));
                                     }
@@ -673,6 +694,11 @@ impl SongPanel {
                         }
                         MouseKind::Up => {
                             self.timeline = None;
+                            if let Some(sent) = self.jumped.take() {
+                                if op == 16 && self.marker != sent && song_of(model).active && model.playing {
+                                    out.push(msg(id::SET_CURRENT_TIME, &[], &[self.marker as f32]));
+                                }
+                            }
                             return true;
                         }
                         _ => {}
@@ -692,10 +718,13 @@ impl SongPanel {
                         }
                     } else {
                         self.marker = quantize_round((qn / self.snap_qn()).round() * self.snap_qn()).max(0.0);
-                        // Current time reset [re:a4e021]: with the song on and the
-                        // transport stopped, 0x1c `e_setCurrentTime`.
-                        if song.active && !model.playing {
+                        // Current time reset [re:a4e021]: with the song on,
+                        // 0x1c `e_setCurrentTime`. The original does it only with
+                        // the transport stopped; Dreist also jumps a playing song
+                        // there on purpose (the engine resyncs at the next block).
+                        if song.active {
                             out.push(msg(id::SET_CURRENT_TIME, &[], &[self.marker as f32]));
+                            self.jumped = model.playing.then_some(self.marker);
                         }
                         16
                     };
@@ -734,7 +763,7 @@ impl SongPanel {
                         model.engine = track;
                         let mods = app.mods;
                         let start_op = |me: &mut Self, kind: OpKind| {
-                            me.op = Some(Op { kind, qn0: qn, x0: *x, y0: *y, snapshot: song.clone(), saved: me.selected.clone() });
+                            me.op = Some(Op { kind, qn0: qn, x0: *x, y0: *y, snapshot: song.clone(), saved: me.selected.clone(), part: me.anchor });
                         };
                         // Shift / cmd: rubber band (op 3 / op 2).
                         if mods.shift || mods.cmd {
@@ -746,10 +775,16 @@ impl SongPanel {
                             return true;
                         }
                         let Some(p) = hit else {
-                            // Empty space: a new default part (op 10).
+                            // Empty space: a new default part (op 10), inserted as a
+                            // prepared track swap so the audio thread never grows.
                             let len = pattern_qn(model, track, self.insert_pattern);
                             let start = (qn / len.max(0.25)).floor() * len.max(0.25);
-                            out.push(msg(id::SONG_ADD_PART, &[track as i32], &[start as f32, len as f32, self.insert_pattern as f32]));
+                            let mut parts = song.tracks.get(track).cloned().unwrap_or_default();
+                            let part = SongPart { start, length: len.max(0.25), pattern: self.insert_pattern, phase: 0.0, mute: false };
+                            parts.retain(|p| p.end() <= part.start || p.start >= part.end());
+                            parts.push(part);
+                            parts.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+                            out.push(Command::SongTracks(Box::new(vec![(track, parts)])));
                             self.selected.clear();
                             self.selected.insert((track, key(start)));
                             return true;

@@ -374,6 +374,8 @@ impl Header {
                 if crate::options::Options::load().bool("DoubleClickResets", true) {
                     if let Some(c) = app.ctrl_mut(path) {
                         c.value = dreist_formats::params::UNITY_GAIN;
+                        let r = app.abs_rect(path);
+                        app.invalidate_rect(r);
                     }
                     out.push(msg(id::SET_MASTER_CHANNEL_GAIN, &[], &[dreist_formats::params::UNITY_GAIN]));
                 } else {
@@ -459,8 +461,12 @@ impl Header {
                 // The engine's 0x1d4 / 0x1d5 answers: play and record off.
                 model.playing = false;
                 for n in ["PlayButton", "RecButton"] {
-                    if let Some(c) = app.root.path_of(n).and_then(|p| app.ctrl_mut(&p)) {
-                        c.on = false;
+                    if let Some(p) = app.root.path_of(n) {
+                        if let Some(c) = app.ctrl_mut(&p).filter(|c| c.on) {
+                            c.on = false;
+                            let r = app.abs_rect(&p);
+                            app.invalidate_rect(r);
+                        }
                     }
                 }
                 true

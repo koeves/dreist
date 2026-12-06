@@ -27,6 +27,9 @@ use crate::{EditorError, err};
 pub const CATEGORIES: [&str; 6] = ["Content", "Places", "Drives", "Favourites", "Searches", "Shortlists"];
 const SOURCE_ROW: f32 = 25.0;
 const FILE_ROW: f32 = 18.0;
+/// The file list's name text left edge and sideways scroll step (px).
+const NAME_X: f32 = 22.0;
+const FILE_HSTEP: f32 = 20.0;
 const ITEM_STYLE: &str = "BrowserListItemStyle";
 const SOURCE_STYLE: &str = "BrowserSourceListItemStyle";
 const LIST_STYLE: &str = "BrowserListViewStyle";
@@ -275,10 +278,27 @@ const HISTORY_KEPT: usize = 100;
 /// a busy test machine still decodes within the press.
 const PREVIEW_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 250 } else { 8 });
 
+/// The browser's place and toggles ([`Browser::view_state`]): a plugin
+/// window closed and opened again shows the same folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserView {
+    dir: Option<PathBuf>,
+    history: Vec<PathBuf>,
+    future: Vec<PathBuf>,
+    selected: Option<usize>,
+    scroll: usize,
+    auto_load: bool,
+    slice_mode: bool,
+    preview_mode: bool,
+    preview_volume: f32,
+    preview_output: usize,
+    folded: Vec<&'static str>,
+}
+
 pub struct Browser {
     page: Vec<usize>,
     sources: Vec<Source>,
-    dir: Option<PathBuf>,
+    pub(crate) dir: Option<PathBuf>,
     pub(crate) entries: Vec<Entry>,
     /// The listing before the View filter.
     all: Vec<Entry>,
@@ -302,6 +322,11 @@ pub struct Browser {
     /// release unless it was dragged.
     collapse: Option<usize>,
     scroll: usize,
+    /// The file list's sideways offset (px), its last drawn width and the
+    /// widest name of the listing (measured when first drawn).
+    hscroll: std::cell::Cell<f32>,
+    list_w: std::cell::Cell<f32>,
+    name_w: std::cell::Cell<Option<f32>>,
     /// The source list's scroll offset and last drawn height (px).
     source_scroll: std::cell::Cell<f32>,
     source_view_h: std::cell::Cell<f32>,
@@ -309,11 +334,11 @@ pub struct Browser {
     future: Vec<PathBuf>,
     pub(crate) auto_load: bool,
     /// `SliceModeButton`: audio files open the slicer instead of loading.
-    slice_mode: bool,
+    pub(crate) slice_mode: bool,
     /// Audio file the slicer should open (taken by the editor).
     pub slice_request: Option<PathBuf>,
     /// `PreviewButton`: audio files preview when clicked.
-    preview_mode: bool,
+    pub(crate) preview_mode: bool,
     preview_volume: f32,
     /// The listing is search results for these terms.
     search: Option<String>,
@@ -337,6 +362,10 @@ pub struct Browser {
     pub preview_output: usize,
     /// Decodes previews off the editor thread and keeps the recent ones.
     previews: dreist_engine::preview::PreviewLoader,
+    /// The audio last sent to the preview voice (its address) and its
+    /// file; the file of a preview still decoding.
+    pub(crate) previewed: Option<(usize, PathBuf)>,
+    preview_pending: Option<PathBuf>,
     /// "Pads track browser location" (option `PadsTrackBrowser`).
     pub pads_track: bool,
     /// Search box menu and the advanced search pane.
@@ -714,6 +743,14 @@ enum SourceAction {
 
 pub const SOURCE_RENAME_EDIT: &str = "SourceNameEdit";
 
+/// Options the browser keeps for every instance ([re:291f90]
+/// [re:26dff0]): the folder shown last and the Preview, Auto load and Slice
+/// buttons.
+const LAST_PATH: &str = "BrowserLastPath";
+const OPT_PREVIEW: &str = "AllocatorPlayPreview";
+const OPT_AUTO_LOAD: &str = "AllocatorPreviewInPlace";
+const OPT_SLICE: &str = "AllocatorAutoSlice";
+
 /// The content packs: `DREIST_CONTENT`, else `Content` in the documents
 /// folder.
 pub fn content_dir() -> PathBuf {
@@ -737,9 +774,23 @@ fn subdirs(p: &Path) -> Vec<PathBuf> {
     v
 }
 
+thread_local! {
+    static PINNED_DRIVES: std::cell::RefCell<Option<Vec<(String, PathBuf)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// List `drives` as the Drives category on this thread instead of the
+/// machine's mounted volumes (the screens golden, which must not change
+/// when a volume such as macOS's Recovery is mounted).
+pub fn pin_drives(drives: Vec<(String, PathBuf)>) {
+    PINNED_DRIVES.with(|d| *d.borrow_mut() = Some(drives));
+}
+
 /// The Drives category: the drive roots `A:` to `Z:` on Windows, else the
 /// mounted volumes under `/`.
 fn drives() -> Vec<(String, PathBuf)> {
+    if let Some(v) = PINNED_DRIVES.with(|d| d.borrow().clone()) {
+        return v;
+    }
     if cfg!(windows) {
         return (b'A'..=b'Z').map(|c| (format!("{}:", c as char), PathBuf::from(format!("{}:\\", c as char)))).filter(|(_, p)| p.is_dir()).collect();
     }
@@ -762,8 +813,19 @@ fn mounts(root: &Path, user: &str) -> Vec<(String, PathBuf)> {
     v.into_iter().filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), p))).collect()
 }
 
-fn hidden(p: &Path) -> bool {
-    p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true)
+/// Whether the browser leaves `p` out: Windows' hidden attribute there
+/// (a name may start with a dot), a leading dot elsewhere.
+pub(crate) fn hidden(p: &Path) -> bool {
+    let Some(name) = p.file_name() else { return true };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        let _ = name;
+        std::fs::metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+    }
+    #[cfg(not(windows))]
+    name.to_string_lossy().starts_with('.')
 }
 
 /// [re:5a7796]: the app's documents folder, its "Sampler Captures"
@@ -975,7 +1037,11 @@ impl Browser {
                 c.set_attr("optRepaintWhole", "true".into());
             }
         });
-        let start = subdirs(&content_dir()).into_iter().next();
+        // [re:291f90] / [re:297300]: the browser opens where it was last,
+        // in any instance; else on the first content pack.
+        let opts = crate::options::Options::load();
+        let last = Some(PathBuf::from(opts.string(LAST_PATH, ""))).filter(|p| !p.as_os_str().is_empty() && p.is_dir());
+        let start = last.or_else(|| subdirs(&content_dir()).into_iter().next());
         let mut b = Browser {
             page: page.to_vec(),
             sources: Vec::new(),
@@ -990,16 +1056,21 @@ impl Browser {
             pending_open: None,
             loading: None,
             previews: Default::default(),
+            previewed: None,
+            preview_pending: None,
             collapse: None,
             scroll: 0,
+            hscroll: Default::default(),
+            list_w: Default::default(),
+            name_w: Default::default(),
             source_scroll: Default::default(),
             source_view_h: Default::default(),
             history: Vec::new(),
             future: Vec::new(),
-            auto_load: false,
-            slice_mode: false,
+            auto_load: opts.bool(OPT_AUTO_LOAD, false),
+            slice_mode: opts.bool(OPT_SLICE, false),
             slice_request: None,
-            preview_mode: false,
+            preview_mode: opts.bool(OPT_PREVIEW, false),
             preview_volume: 0.793_700_5,
             search: None,
             searches: Vec::new(),
@@ -1030,6 +1101,39 @@ impl Browser {
         Ok(b)
     }
 
+    /// What the browser shows, for the next window of this plugin instance.
+    pub fn view_state(&self) -> BrowserView {
+        let mut folded: Vec<&'static str> = self.folded.iter().copied().collect();
+        folded.sort_unstable();
+        BrowserView {
+            dir: self.dir.clone(),
+            history: self.history.clone(),
+            future: self.future.clone(),
+            selected: self.selected,
+            scroll: self.scroll,
+            auto_load: self.auto_load,
+            slice_mode: self.slice_mode,
+            preview_mode: self.preview_mode,
+            preview_volume: self.preview_volume,
+            preview_output: self.preview_output,
+            folded,
+        }
+    }
+
+    /// Show what [`Browser::view_state`] kept.
+    pub fn restore_view(&mut self, v: &BrowserView) {
+        (self.auto_load, self.slice_mode, self.preview_mode) = (v.auto_load, v.slice_mode, v.preview_mode);
+        (self.preview_volume, self.preview_output) = (v.preview_volume, v.preview_output);
+        self.folded = v.folded.iter().copied().collect();
+        self.sources = sources(&self.favourites, &self.searches, &self.shortlists, &self.folded);
+        if let Some(d) = &v.dir {
+            self.go(d.clone(), false);
+        }
+        (self.history, self.future) = (v.history.clone(), v.future.clone());
+        self.selected = v.selected.filter(|&i| i < self.entries.len());
+        self.scroll = v.scroll.min(self.entries.len().saturating_sub(1));
+    }
+
     /// Pads track browser: show `dir` unless it is already shown.
     pub fn follow(&mut self, dir: PathBuf) {
         if self.dir.as_ref() != Some(&dir) {
@@ -1050,6 +1154,16 @@ impl Browser {
     /// Show a folder (pad menu "Open parent folder in browser").
     pub fn browse(&mut self, dir: PathBuf) {
         self.go(dir, true);
+    }
+
+    /// The Preview, Auto load and Slice buttons, for every later browser
+    /// ([re:26dff0]).
+    fn save_toggles(&self) {
+        let mut o = crate::options::Options::load();
+        o.set(OPT_PREVIEW, self.preview_mode);
+        o.set(OPT_AUTO_LOAD, self.auto_load);
+        o.set(OPT_SLICE, self.slice_mode);
+        o.save();
     }
 
     fn go(&mut self, dir: PathBuf, record: bool) {
@@ -1089,6 +1203,13 @@ impl Browser {
         // A favourite file: open its folder with it selected.
         let (dir, select) = if dir.is_file() { (dir.parent().map(Path::to_path_buf).unwrap_or(dir.clone()), Some(dir)) } else { (dir, None) };
         self.set_entries(list(&dir));
+        if dir.is_dir() {
+            let mut o = crate::options::Options::load();
+            if o.string(LAST_PATH, "") != dir.to_string_lossy() {
+                o.set(LAST_PATH, dir.to_string_lossy());
+                o.save();
+            }
+        }
         self.dir = Some(dir);
         self.search = None;
         self.selected = select.and_then(|s| self.entries.iter().position(|e| e.path == s));
@@ -1099,6 +1220,7 @@ impl Browser {
     /// A new listing: filtered and ordered by the column headings.
     fn set_entries(&mut self, v: Vec<Entry>) {
         self.all = v;
+        self.hscroll.set(0.0);
         self.arrange();
     }
 
@@ -1109,6 +1231,7 @@ impl Browser {
         let mut v: Vec<Entry> = self.all.iter().filter(|e| self.view.shows(e)).cloned().collect();
         sort_entries(&mut v, self.view.sort, self.view.descending);
         self.entries = v;
+        self.name_w.set(None);
         self.selected = keep.and_then(|p| self.entries.iter().position(|e| e.path == p));
         self.multi.clear();
     }
@@ -1203,9 +1326,9 @@ impl Browser {
                 false
             }
             NavAction::ConfirmDelete => {
+                let places = dreist_engine::gsa::places();
                 for e in list(&dir).into_iter().filter(|e| !e.dir) {
-                    let g = e.path.with_extension("gsa");
-                    if g.exists() {
+                    for g in places.existing(&e.path) {
                         let _ = std::fs::remove_file(g);
                     }
                 }
@@ -1455,7 +1578,7 @@ impl Browser {
         let files_only = !sel.is_empty() && sel.iter().all(|e| !e.dir);
         let folders_only = !sel.is_empty() && sel.iter().all(|e| e.dir);
         let mut v = vec![("Select all".to_string(), FileAction::SelectAll), (String::new(), FileAction::None)];
-        let gsa = entry.as_ref().is_some_and(|e| e.path.with_extension("gsa").exists());
+        let gsa = entry.as_ref().is_some_and(|e| dreist_engine::gsa::places().find(&e.path).is_some());
         v.push((item("Delete slice information", gsa), FileAction::DeleteSliceInfo));
         v.push(("Delete all slice information in this folder".into(), FileAction::DeleteAllSliceInfo));
         if let (Some(d), false) = (&self.dir, listing) {
@@ -1540,9 +1663,9 @@ impl Browser {
             // [re:0b8b32]: every selected row's `.gsa`.
             FileAction::ConfirmDelete { all } => {
                 let files: Vec<PathBuf> = if all { self.entries.iter().filter(|e| !e.dir).map(|e| e.path.clone()).collect() } else { self.menu_targets().into_iter().map(|e| e.path).collect() };
+                let places = dreist_engine::gsa::places();
                 for f in files {
-                    let g = f.with_extension("gsa");
-                    if g.exists() {
+                    for g in places.existing(&f) {
                         let _ = std::fs::remove_file(g);
                     }
                 }
@@ -1677,23 +1800,36 @@ impl Browser {
     /// Preview an audio file ([re:8e7ba7]): at once when it is cached or
     /// decodes quickly, else from [`Browser::poll_preview`] once decoded.
     fn preview(&mut self, path: &Path, out: &mut Vec<Command>) {
-        if let Some(d) = self.previews.request(path, PREVIEW_WAIT) {
-            out.push(Command::Preview(Some(d)));
+        match self.previews.request(path, PREVIEW_WAIT) {
+            Some(d) => {
+                self.previewed = Some((std::sync::Arc::as_ptr(&d) as usize, path.to_path_buf()));
+                out.push(Command::Preview(Some(d)));
+            }
+            None => self.preview_pending = Some(path.to_path_buf()),
         }
     }
 
     /// A preview whose file finished decoding (called every frame).
     pub fn poll_preview(&mut self, out: &mut Vec<Command>) {
         if let Some(d) = self.previews.take_ready() {
+            self.previewed = self.preview_pending.take().map(|p| (std::sync::Arc::as_ptr(&d) as usize, p));
             out.push(Command::Preview(Some(d)));
         }
     }
 
-    /// Whether a press on this entry previews it (Preview on, Auto load
-    /// off, not a file the slicer takes; [re:8e7ba7]).
-    fn previews_on_press(&self, en: &Entry) -> bool {
+    /// Whether the slicer takes this entry (Slice on, an audio file in a
+    /// folder that allows slicing).
+    fn slices(&self, en: &Entry) -> bool {
         let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && self.preview_mode && !self.auto_load && dreist_engine::audio::is_supported(&ext) && !(self.slice_mode && en.path.parent().is_none_or(slicing_allowed))
+        !en.dir && self.slice_mode && dreist_engine::audio::is_supported(&ext) && en.path.parent().is_none_or(slicing_allowed)
+    }
+
+    /// Whether a press on this file acts on it ([re:29be50]): it loads
+    /// (Auto load, or Slice where the slicer takes it) or previews (Preview,
+    /// an audio file).
+    fn acts_on_press(&self, en: &Entry) -> bool {
+        let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        !en.dir && (self.auto_load || self.slices(en) || self.preview_mode && dreist_engine::audio::is_supported(&ext))
     }
 
     #[cfg(test)]
@@ -1818,11 +1954,21 @@ impl Browser {
                     out.push(model.rebuild_command());
                 }
             }
-            e if dreist_engine::audio::is_supported(e) && self.slice_mode && en.path.parent().is_none_or(slicing_allowed) => self.slice_request = Some(en.path),
+            // [re:271b80]: Slice opens the slicer on the file, Preview
+            // also plays it; Auto load loads it, then Preview plays it.
+            e if dreist_engine::audio::is_supported(e) && self.slices(&en) => {
+                if self.preview_mode {
+                    self.preview(&en.path, out);
+                }
+                self.slice_request = Some(en.path);
+            }
             e if dreist_engine::audio::is_supported(e) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
             e if dreist_engine::audio::is_supported(e) => {
                 load_sample_into_doc(model, &en.path);
                 out.push(model.rebuild_command());
+                if self.preview_mode {
+                    self.preview(&en.path, out);
+                }
             }
             _ => return false,
         }
@@ -1918,7 +2064,8 @@ impl Browser {
                 let w = app.ctrl(path).map(|c| c.rect.w as f32).unwrap_or(0.0);
                 match kind {
                     MouseKind::Down => {
-                        let Some(&(k, ..)) = self.view.columns(w).iter().find(|(_, cx, cw)| *x >= *cx && *x < cx + cw) else { return false };
+                        let x = x + self.hscroll.get();
+                        let Some(&(k, ..)) = self.view.columns(self.content_w(w)).iter().find(|(_, cx, cw)| x >= *cx && x < cx + cw) else { return false };
                         self.view.click(k);
                         self.view.save();
                         self.arrange();
@@ -1971,6 +2118,12 @@ impl Browser {
             UiEvent::Wheel { overload, dy, .. } if overload == "BrowserSourceList" => {
                 self.source_scroll.set(self.source_scroll.get() - dy * SOURCE_ROW);
                 self.clamp_source_scroll();
+                true
+            }
+            // A sideways swipe or shift + wheel scrolls long names into view.
+            UiEvent::Wheel { overload, dx, .. } if overload == "BrowserFileList" && *dx != 0.0 => {
+                self.hscroll.set(self.hscroll.get() - dx * FILE_HSTEP);
+                self.clamp_hscroll(self.list_w.get());
                 true
             }
             UiEvent::Wheel { overload, dy, .. } if overload == "BrowserFileList" => {
@@ -2041,7 +2194,7 @@ impl Browser {
                 // press turned into a drag.
                 if again || self.entries[i].dir {
                     self.pending_open = Some(i);
-                } else if self.auto_load || self.previews_on_press(&self.entries[i]) {
+                } else if self.acts_on_press(&self.entries[i]) {
                     // Selecting a file loads (Auto load) or previews it
                     // (Preview) on the press.
                     self.open(i, model, out);
@@ -2141,7 +2294,8 @@ impl Browser {
                         let cur = self.selected.unwrap_or(0);
                         let i = if name == "NextFileButton" { (cur + 1).min(n - 1) } else { cur.saturating_sub(1) };
                         self.selected = Some(i);
-                        if (self.auto_load || self.preview_mode) && !self.entries[i].dir {
+                        let en = &self.entries[i];
+                        if (self.auto_load || self.preview_mode || self.slices(en)) && !en.dir {
                             self.open(i, model, out);
                         }
                     }
@@ -2149,6 +2303,7 @@ impl Browser {
                 }
                 "PreviewButton" => {
                     self.preview_mode = !self.preview_mode;
+                    self.save_toggles();
                     true
                 }
                 "StopButton" => {
@@ -2158,10 +2313,12 @@ impl Browser {
                 }
                 "AutoAllocateButton" => {
                     self.auto_load = !self.auto_load;
+                    self.save_toggles();
                     true
                 }
                 "SliceModeButton" => {
                     self.slice_mode = !self.slice_mode;
+                    self.save_toggles();
                     true
                 }
                 _ => false,
@@ -2236,6 +2393,11 @@ impl Browser {
                 // `optColourAlternate`: every other row in colAltFill.
                 let alt = s.bool(LIST_STYLE, "optColourAlternate", false).then(|| s.colour(LIST_STYLE, "colAltFill", Colour::WHITE));
                 let rows = (h / FILE_ROW) as usize + 1;
+                self.measure_names(p, &font);
+                self.list_w.set(w);
+                let off = self.clamp_hscroll(w);
+                let full = self.content_w(w);
+                let cols = self.view.columns(full);
                 for (k, en) in self.entries.iter().enumerate().skip(self.scroll).take(rows) {
                     let y = (k - self.scroll) as f32 * FILE_ROW;
                     let selected = if self.multi.is_empty() { self.selected == Some(k) } else { self.multi.contains(&k) };
@@ -2250,12 +2412,12 @@ impl Browser {
                         p.fill_rect(RectF::new(2.0, y + 2.0, (w - 4.0) * pr, FILE_ROW - 2.0), busy.with_alpha(0.6));
                     }
                     if en.dir {
-                        folder_icon(p, RectF::new(4.0, y + 2.0, 14.0, 14.0), text, paper);
+                        folder_icon(p, RectF::new(4.0 - off, y + 2.0, 14.0, 14.0), text, paper);
                     }
-                    let cols = self.view.columns(w);
                     let name_w = cols[0].2;
-                    p.text(RectF::new(22.0, y, name_w - 26.0, FILE_ROW), &en.name, text, &font, HAlign::Left, VAlign::Center);
+                    p.text(RectF::new(NAME_X - off, y, name_w - NAME_X - 4.0, FILE_ROW), &en.name, text, &font, HAlign::Left, VAlign::Center);
                     for &(k, cx, cw) in &cols[1..] {
+                        let cx = cx - off;
                         let t = if k == 1 {
                             type_text(en)
                         } else if en.dir {
@@ -2267,6 +2429,13 @@ impl Browser {
                         p.text(RectF::new(cx + 4.0, y, cw - 8.0, FILE_ROW), &t, text, &font, align, VAlign::Center);
                     }
                 }
+                // A sideways thumb while the names overflow (ScrollbarStyle).
+                if full > w && w > 0.0 {
+                    let tw = (w * w / full).max(8.0);
+                    let tx = off / (full - w) * (w - tw);
+                    let col = s.colour("ScrollbarStyle", "colAltFill", text);
+                    p.fill_rounded(RectF::new(tx + 1.0, h - 9.0, tw - 2.0, 7.0), 3.0, [true; 4], col);
+                }
                 true
             }
             "BrowserFileHeadings" => {
@@ -2277,11 +2446,14 @@ impl Browser {
                 let text = s.colour(st, "colText", Colour::BLACK);
                 let font = s.font(ITEM_STYLE);
                 p.line(0.0, h - 0.5, w, h - 0.5, border, 1.0);
-                for (k, cx, cw) in self.view.columns(w) {
+                self.measure_names(p, &font);
+                let off = self.hscroll.get();
+                for (k, cx, cw) in self.view.columns(self.content_w(w)) {
+                    let cx = cx - off;
                     if cx > 0.0 {
                         p.line(cx + 0.5, 0.0, cx + 0.5, h, border, 1.0);
                     }
-                    let left = if k == 0 { 22.0 } else { 4.0 };
+                    let left = if k == 0 { NAME_X } else { 4.0 };
                     p.text(RectF::new(cx + left, 0.0, (cw - left - 14.0).max(0.0), h), SORT_COLUMNS[k], text, &font, HAlign::Left, VAlign::Center);
                     if self.view.sort == k {
                         // Sort direction at the right: down for A to Z.
@@ -2366,6 +2538,39 @@ impl Browser {
     /// Source list scroll offset (px).
     pub fn source_scroll(&self) -> f32 {
         self.source_scroll.get()
+    }
+
+    /// Measure the listing's widest name once (the sideways extent).
+    fn measure_names(&self, p: &mut Painter, font: &dreist_gui::style::FontSpec) {
+        if self.name_w.get().is_none() {
+            let w = self.entries.iter().map(|e| p.fonts.measure(font, &e.name).0).fold(0.0, f32::max);
+            self.name_w.set(Some(w));
+        }
+    }
+
+    /// The file list's full width for a view `w` wide: the widest name
+    /// and the shown columns, at least `w`.
+    fn content_w(&self, w: f32) -> f32 {
+        let mut full = NAME_X + self.name_w.get().unwrap_or(0.0) + 8.0;
+        if self.view.type_column {
+            full += TYPE_W;
+        }
+        if self.view.size_column {
+            full += SIZE_W;
+        }
+        full.max(w)
+    }
+
+    /// Keep the sideways offset within the names for a view `w` wide.
+    fn clamp_hscroll(&self, w: f32) -> f32 {
+        let v = self.hscroll.get().clamp(0.0, (self.content_w(w) - w).max(0.0));
+        self.hscroll.set(v);
+        v
+    }
+
+    /// File list sideways offset (px).
+    pub fn hscroll(&self) -> f32 {
+        self.hscroll.get()
     }
 
     /// Mouse wheel / scroll support for the file list.

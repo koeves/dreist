@@ -883,7 +883,7 @@ fn dismissed_menu_does_not_take_the_next_pick() {
 fn pattern_export_renders_the_engine_pattern() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     ed.patmenu.export = true;
-    ed.handle(&UiEvent::Wheel { path: vec![], overload: String::new(), dy: 0.0 });
+    ed.handle(&UiEvent::Wheel { path: vec![], overload: String::new(), dy: 0.0, dx: 0.0 });
     let cmds = ed.take_commands();
     assert!(cmds.iter().any(|c| matches!(c, Command::Play(false))));
     let e = ed.model.engine;
@@ -1184,6 +1184,70 @@ fn keyboard_accelerators() {
     let doc = ed.model.doc.clone();
     key(&mut ed, "z", true, false);
     assert_eq!(ed.model.doc, doc);
+}
+
+/// File > New Preset: straight to a new document when nothing is unsaved;
+/// otherwise Save / Don't Save / Cancel first.
+#[test]
+fn new_preset_asks_to_save_unsaved_changes() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let (_, menus) = ed.menu_bar_items();
+    let new = &menus[0].1[0];
+    assert_eq!((new.title.as_str(), new.key.as_str(), new.cmd, new.shift), ("New Preset", "n", true, false));
+    let marked = |ed: &Editor| ed.model.doc.attr("NewPresetTest").is_some();
+    let edit = |ed: &mut Editor| {
+        ed.model.doc.set("NewPresetTest", 1);
+        ed.history.mark_modified();
+    };
+    let answer = |ed: &mut Editor, index: usize| {
+        let m = ed.app.menu.take().expect("the question");
+        assert_eq!(m.items, unsaved::items());
+        ed.handle(&UiEvent::MenuSelected { anchor: m.anchor, name: "LoadButton".into(), index });
+    };
+    // Nothing unsaved: no question.
+    ed.model.doc.set("NewPresetTest", 1);
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    assert!(ed.app.menu.is_none());
+    assert!(!marked(&ed));
+    // Cancel keeps the preset.
+    edit(&mut ed);
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    answer(&mut ed, 4);
+    assert!(marked(&ed) && ed.history.is_modified());
+    // Don't Save.
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    answer(&mut ed, 3);
+    assert!(!marked(&ed) && !ed.history.is_modified());
+    // Save: a cancelled dialog cancels, else saved first.
+    edit(&mut ed);
+    ed.dialogs = Some(Box::new(|_| None));
+    ed.menu_command(accel::NEW_PRESET_ID as isize);
+    answer(&mut ed, 2);
+    assert!(marked(&ed) && ed.history.is_modified());
+    let dir = std::env::temp_dir().join(format!("dreist-new-preset-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("Saved");
+    let f2 = file.clone();
+    ed.dialogs = Some(Box::new(move |_| Some(f2.clone())));
+    key_cmd_n(&mut ed);
+    answer(&mut ed, 2);
+    let saved = file.with_extension(dreist_formats::profile::get().save.project);
+    assert!(saved.is_file());
+    assert!(!marked(&ed) && !ed.history.is_modified() && ed.project_path.is_none());
+    // Saving leaves nothing unsaved.
+    edit(&mut ed);
+    ed.accelerator_message(0x174);
+    assert!(!ed.history.is_modified());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Cmd+N, as the keyboard sends it.
+fn key_cmd_n(ed: &mut Editor) {
+    ed.app.mods.cmd = true;
+    for ev in ed.app.shortcut("n") {
+        ed.handle(&ev);
+    }
+    ed.app.mods = Default::default();
 }
 
 #[test]
@@ -1570,6 +1634,52 @@ fn automation_reaches_the_document() {
     let l = ed.model.engine_node(0).and_then(|e| e.children.iter().find(|c| c.class == "Pad")).and_then(|p| p.children.iter().find(|c| c.class == "Layer"));
     assert_eq!(l.and_then(|l| l.f32("LayerGain")), Some(0.25));
     assert!(ed.history.undo.is_empty());
+}
+
+/// Dreist #173 ([re:29be50] [re:271b80]): with Slice on, a press on an
+/// audio file opens the slicer on it and, with Preview on, also plays it;
+/// a press on another file switches the open slicer to it. Auto load with
+/// Preview loads the file and plays it.
+#[test]
+fn slice_and_auto_load_presses_preview_too() {
+    use dreist_gui::app::MouseKind;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = preview_files("slice-press");
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let ev = |kind, row: f32| UiEvent::Mouse { path: list.clone(), overload: "BrowserFileList".into(), kind, x: 5.0, y: row * 18.0 + 2.0 };
+    let previews = |cmds: &[Command]| cmds.iter().filter(|c| matches!(c, Command::Preview(Some(_)))).count();
+    {
+        let b = ed.browser.as_mut().unwrap();
+        (b.slice_mode, b.preview_mode) = (true, true);
+    }
+    ed.handle(&ev(MouseKind::Down, 0.0));
+    ed.handle(&ev(MouseKind::Up, 0.0));
+    assert_eq!(previews(&ed.take_commands()), 1, "Slice + Preview plays a.wav");
+    assert!(ed.slicer.open);
+    assert_eq!(ed.slicer.file.as_deref(), Some(dir.join("a.wav").as_path()));
+    ed.handle(&ev(MouseKind::Down, 1.0));
+    ed.handle(&ev(MouseKind::Up, 1.0));
+    assert_eq!(previews(&ed.take_commands()), 1, "and b.wav");
+    assert_eq!(ed.slicer.file.as_deref(), Some(dir.join("b.wav").as_path()), "the slicer follows the selection");
+    // Slice alone: the slicer follows without a sound.
+    ed.browser.as_mut().unwrap().preview_mode = false;
+    ed.handle(&ev(MouseKind::Down, 0.0));
+    assert_eq!(previews(&ed.take_commands()), 0);
+    assert_eq!(ed.slicer.file.as_deref(), Some(dir.join("a.wav").as_path()));
+    // Auto load + Preview, Slice off: loads and plays.
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let ev = |kind, row: f32| UiEvent::Mouse { path: list.clone(), overload: "BrowserFileList".into(), kind, x: 5.0, y: row * 18.0 + 2.0 };
+    {
+        let b = ed.browser.as_mut().unwrap();
+        (b.auto_load, b.preview_mode) = (true, true);
+    }
+    ed.handle(&ev(MouseKind::Down, 1.0));
+    let cmds = ed.take_commands();
+    assert_eq!(previews(&cmds), 1, "Auto load + Preview plays b.wav");
+    assert!(cmds.iter().any(|c| matches!(c, Command::Rebuild { .. })), "and loads it");
+    assert!(!ed.slicer.open);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -2492,6 +2602,38 @@ fn browser_search_box_menu_and_advanced_search() {
     }
 }
 
+/// Dreist #165 ([re:34a990] [re:3cdd80]): the slicer shows the preview
+/// voice's position while it plays the slicer's file, from the slicer's
+/// own preview or the browser's preview of the same file, and nothing for
+/// another sample.
+#[test]
+fn slicer_shows_the_preview_position() {
+    use dreist_gui::app::MouseKind;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = preview_files("slice-play");
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let file = dir.join("a.wav");
+    let browser_preview = |ed: &mut Editor| {
+        ed.take_commands().into_iter().find_map(|c| match c {
+            Command::Preview(Some(d)) => Some(std::sync::Arc::as_ptr(&d) as usize),
+            _ => None,
+        })
+    };
+    ed.browser.as_mut().unwrap().preview_mode = true;
+    ed.handle(&UiEvent::Mouse { path: list.clone(), overload: "BrowserFileList".into(), kind: MouseKind::Down, x: 5.0, y: 2.0 });
+    let ptr = browser_preview(&mut ed).expect("a.wav previews");
+    assert!(ed.slicer.start(&ed.model, &file));
+    ed.slicer.sync(&mut ed.app);
+    let _ = ed.render_frame(1.0);
+    ed.set_preview_position(Some((ptr, 120)));
+    assert_eq!(ed.slicer.play, Some(120), "the browser's preview of the slicer's file");
+    ed.set_preview_position(Some((ptr + 64, 130)));
+    assert_eq!(ed.slicer.play, None, "another sample");
+    ed.set_preview_position(None);
+    assert_eq!(ed.slicer.play, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A graph stroke (press, drags across steps, release) is one undo
 /// step, and undoing it restores every step.
 #[test]
@@ -2562,7 +2704,14 @@ fn graph_line_fine_erase_and_menu_from_step() {
     ed.app.mods.alt = true;
     ed.handle(&ev(MouseKind::RightDown, f + 8, h));
     ed.app.mods.alt = false;
+    // The menu and its Insert menu fit their items, not the graph's width.
+    let narrow = |ed: &Editor| {
+        let (mw, gw) = (ed.app.menu.as_ref().unwrap().w, ed.app.ctrl(&gp).unwrap().rect.w as f32);
+        assert!(mw < 300.0 && mw < gw / 2.0, "menu {mw} wide, graph {gw}");
+    };
+    narrow(&ed);
     ed.handle(&UiEvent::MenuSelected { anchor: gp.clone(), name: "PatternGraph".into(), index: 12 });
+    narrow(&ed);
     ed.handle(&UiEvent::MenuSelected { anchor: gp.clone(), name: "PatternGraph".into(), index: 0 });
     assert!(vel(&ed, f + 8) < 0.01, "ramp starts at the clicked step");
     assert!((vel(&ed, f + 6) - 0.6).abs() < 0.02, "steps before it untouched");
@@ -3519,6 +3668,34 @@ pub(crate) fn preview_files(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn browser_long_names_scroll_sideways() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-hscroll-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.wav", "a very long sample name ".repeat(8))), b"").unwrap();
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let _ = ed.render_frame(1.0);
+    let side = |ed: &mut Editor, dy: f32, dx: f32| {
+        ed.handle(&UiEvent::Wheel { path: list.clone(), overload: "BrowserFileList".into(), dy, dx });
+        ed.browser.as_ref().unwrap().hscroll()
+    };
+    // A plain wheel scrolls rows only; a sideways one brings the name's
+    // end into view and stops there.
+    assert_eq!(side(&mut ed, -1.0, 0.0), 0.0);
+    let x = side(&mut ed, -2.0, -2.0);
+    assert!(x > 0.0);
+    let end = side(&mut ed, -1000.0, -1000.0);
+    assert!(end > x && end < 2000.0, "{end}");
+    assert_eq!(side(&mut ed, 1000.0, 1000.0), 0.0);
+    // A new folder starts at the left.
+    side(&mut ed, -2.0, -2.0);
+    ed.browser.as_mut().unwrap().browse(std::env::temp_dir());
+    assert_eq!(ed.browser.as_ref().unwrap().hscroll(), 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn browser_preview_starts_on_the_press_and_reuses_decoded_files() {
     use dreist_gui::app::MouseKind;
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
@@ -3698,6 +3875,52 @@ fn tooltips_follow_the_pointer() {
     // Leaving the window hides it.
     ed.app.mouse_left();
     assert!(ed.app.tooltip.is_none());
+}
+
+/// A layer slider's modulation strip names itself "<parameter> (transmod)";
+/// its main track keeps the plain name.
+#[test]
+fn transmod_slider_strip_tooltip_says_transmod() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(path) = ed.app.root.path_of("AmpEnvAttack") else { return };
+    let (x, y) = ed.app.origin(&path);
+    let r = ed.app.ctrl(&path).unwrap().rect;
+    let mut hover = |px: f32| -> Option<String> {
+        for ev in ed.app.mouse_move(x as f32 + px, y as f32 + r.h as f32 / 2.0) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let main = hover(2.0).expect("main track tooltip");
+    assert!(main.starts_with("Amp Env Attack: "), "{main}");
+    let strip = hover(r.w as f32 - 1.0).expect("strip tooltip");
+    assert!(strip.starts_with("Amp Env Attack (transmod): "), "{strip}");
+}
+
+/// A transmod knob's ring names the parameter "<parameter> (transmod)",
+/// its centre keeps the plain name.
+#[test]
+fn transmod_knob_ring_tooltip_says_transmod() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let Some(path) = ed.app.root.path_of("Cutoff") else { return };
+    let (x, y) = ed.app.origin(&path);
+    let r = ed.app.ctrl(&path).unwrap().rect;
+    let mut hover = |px: f32, py: f32| -> Option<String> {
+        for ev in ed.app.mouse_move(x as f32 + px, y as f32 + py) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let centre = hover(r.w as f32 / 2.0, r.h as f32 / 2.0).expect("centre tooltip");
+    assert!(centre.starts_with("Filter Cutoff: "), "{centre}");
+    let ring = hover(r.w as f32 / 2.0, 2.0).expect("ring tooltip");
+    assert!(ring.starts_with("Filter Cutoff (transmod): "), "{ring}");
 }
 
 #[test]
@@ -4229,10 +4452,62 @@ fn tools_menu_toggles_save_samples_with_presets() {
         ed.app.menu.take().unwrap().items
     };
     let items = open(&mut ed);
-    assert_eq!(items.last().map(String::as_str), Some("✓ Save samples with presets"));
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: items.len() - 1 });
+    let i = items.iter().position(|s| s.ends_with("Save samples with presets")).unwrap();
+    assert_eq!(items[i], "✓ Save samples with presets");
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
     assert!(!project::embed_samples());
-    assert_eq!(open(&mut ed).last().map(String::as_str), Some("Save samples with presets"));
+    assert_eq!(open(&mut ed)[i], "Save samples with presets");
+}
+
+#[test]
+fn tools_menu_toggles_keeping_slice_info_in_the_settings_folder() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let tb = ed.app.root.path_of("ToolButton").unwrap();
+    let open = |ed: &mut Editor| {
+        ed.handle(&UiEvent::Clicked { path: tb.clone(), name: "ToolButton".into(), id: 0, on: false });
+        ed.app.menu.take().unwrap().items
+    };
+    let items = open(&mut ed);
+    let i = items.iter().position(|s| s.ends_with("Keep slice info in the settings folder")).expect("menu item");
+    assert_eq!(items[i], "Keep slice info in the settings folder", "off by default");
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    assert!(ed.modals.options.bool(options::SLICE_INFO_OPTION, false));
+    assert_eq!(open(&mut ed)[i], "✓ Keep slice info in the settings folder");
+    let p = options::slice_info_places(&ed.modals.options);
+    assert!(p.keep && p.folder.as_ref().is_some_and(|f| f.ends_with("Slice Info")));
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    assert!(!ed.modals.options.bool(options::SLICE_INFO_OPTION, true));
+}
+
+/// With the option on, the slicer's Done saves to the settings folder and
+/// reads that copy back; the sample's folder stays as it was (#172).
+#[test]
+fn slice_info_stays_out_of_the_sample_folder_when_asked() {
+    let tmp = std::env::temp_dir().join(format!("dreist-slice-info-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (samples, store) = (tmp.join("Samples"), tmp.join("Slice Info"));
+    std::fs::create_dir_all(&samples).unwrap();
+    let f = samples.join("hits.wav");
+    let v: Vec<f32> = (0..44100).map(|i| if i % 11025 < 400 { 0.8 } else { 0.0 }).collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let places = dreist_engine::gsa::Places { folder: Some(store.clone()), keep: true };
+    let stored = places.stored(&f).unwrap();
+    dreist_engine::gsa::with_places(places.clone(), || {
+        let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+        assert!(ed.open_slicer(&f));
+        let ov = ed.app.root.path_of("SlicerOverlay").expect("slicer overlay");
+        let done = [ov.clone(), ed.app.ctrl(&ov).unwrap().path_of("DoneButton").expect("Done")].concat();
+        ed.handle(&UiEvent::Clicked { path: done, name: "DoneButton".into(), id: 0, on: false });
+        assert!(stored.is_file(), "saved in the settings folder");
+        assert_eq!(std::fs::read_dir(&samples).unwrap().count(), 1, "only the sample in its folder");
+        // Read back from there.
+        assert!(ed.open_slicer(&f));
+        assert_eq!(dreist_engine::gsa::SliceFile::load_for(&f), dreist_engine::gsa::SliceFile::load(&stored));
+    });
+    // Off again: saving goes next to the sample, the stored copy still reads.
+    let off = dreist_engine::gsa::Places { keep: false, ..places };
+    assert_eq!(off.find(&f), Some(stored.clone()));
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -4556,4 +4831,345 @@ fn browser_lists_repaint_whole() {
     walk(&ed.app.root, &mut found);
     found.sort();
     assert_eq!(found, [("BrowserFileHeadings", true), ("BrowserFileList", true), ("BrowserPathNavigator", true), ("BrowserSourceList", true), ("PatternGrid", false)].map(|(n, b)| (n.to_string(), b)));
+}
+
+/// The path of the first control with this overload class.
+fn path_of_overload(c: &dreist_gui::ctrl::Ctrl, class: &str) -> Option<Vec<usize>> {
+    for (i, ch) in c.children.iter().enumerate() {
+        if ch.overload == class {
+            return Some(vec![i]);
+        }
+        if let Some(mut p) = path_of_overload(ch, class) {
+            p.insert(0, i);
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Pressing an envelope handle keeps the layer display's scale: the
+/// envelopes do not jump when the start marker is past the file's start.
+#[test]
+fn envelope_handle_press_keeps_the_display() {
+    use dreist_gui::app::MouseKind;
+    let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
+    ed.model.samples = Some(dreist_formats::model::samples_dir(&demo("Presets/Hollow.geist")));
+    ed.sync();
+    let wp = path_of_overload(&ed.app.root, "LayerWaveDisplay").expect("layer wave display");
+    let r = ed.app.ctrl(&wp).unwrap().rect;
+    let tip = |ed: &Editor, x: f32, y: f32| ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, x, y).filter(|t| t.contains("Envelope"));
+    let mut handles = Vec::new();
+    for yi in (0..r.h).step_by(2) {
+        for xi in (0..r.w).step_by(2) {
+            if let Some(t) = tip(&ed, xi as f32, yi as f32) {
+                handles.push((xi as f32, yi as f32, t));
+            }
+        }
+    }
+    let (x, y, t) = handles.iter().find(|(_, _, t)| t.starts_with("Amp Envelope")).cloned().expect("an amp envelope handle");
+    ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Down, x, y });
+    for (hx, hy, ht) in &handles {
+        assert_eq!(tip(&ed, *hx, *hy).as_ref(), Some(ht), "after pressing {t}, the handle at ({hx}, {hy}) moved");
+    }
+    ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
+}
+
+#[test]
+fn multitrack_scrolling_stops_at_the_last_track() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.pattern.as_mut().expect("pattern panel").multi = true;
+    let e = ed.model.engine;
+    ed.model.pattern_view[e].v_zoom = 2.0;
+    ed.model.pattern_view[e].v_scroll = 15;
+    let first = ed.model.visible_pads().0;
+    let lay = ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400);
+    // 50 px rows: 8 fit, so the view starts at track 8 and ends at track 15.
+    assert_eq!(lay.first_track, first + 8);
+    ed.model.pattern_view[e].v_scroll = 3;
+    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first + 3);
+    // Everything fits: no scrolling.
+    ed.model.pattern_view[e].v_zoom = 1.0;
+    ed.model.pattern_view[e].v_scroll = 15;
+    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first);
+}
+
+/// A right click anywhere, on every page: a menu for a large area (a grid,
+/// a list, the song or a mixer body) opens at the pointer, sized to its
+/// items, and no right-click menu is wider than 400 px.
+#[test]
+fn right_click_menus_open_at_the_pointer() {
+    use dreist_gui::app::MouseButton;
+    let mut ed = demo_editor("Presets/Hollow.geist").unwrap_or_else(|| Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())).unwrap());
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for (tab, utility) in [(0, 0), (1, 1), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)] {
+        ed.model.editor_tab = tab;
+        ed.model.utility_tab = utility;
+        ed.sync();
+        let _ = ed.render(1.0);
+        let (rw, rh) = ed.app.size();
+        for y in (4..rh).step_by(19) {
+            for x in (4..rw).step_by(23) {
+                let (px, py) = (x as f32, y as f32);
+                for e in ed.app.mouse_move(px, py) {
+                    ed.handle(&e);
+                }
+                for e in ed.app.mouse_down(MouseButton::Right) {
+                    ed.handle(&e);
+                }
+                for e in ed.app.mouse_up(MouseButton::Right) {
+                    ed.handle(&e);
+                }
+                let _ = ed.take_commands();
+                let Some(m) = ed.app.menu.take() else { continue };
+                seen += 1;
+                let anchor = ed.app.ctrl(&m.anchor).cloned().unwrap_or_default();
+                let at = dreist_gui::app::menu_origin((px, py), (m.w, m.height()), (rw as f32, rh as f32));
+                let wide = m.w > 400.0;
+                let away = dreist_gui::app::menu_at_pointer(&anchor) && (m.x, m.y) != at;
+                if wide || away {
+                    bad.push(format!("tab {tab} at ({x},{y}): menu {:?} {}x? at ({},{}) for {} {:?} {:?}", m.items.first(), m.w, m.x, m.y, anchor.name, anchor.class, anchor.rect));
+                }
+                // Out of any modal state the menu left.
+                for e in ed.app.mouse_move(1.0, 1.0) {
+                    ed.handle(&e);
+                }
+                ed.sync();
+            }
+        }
+    }
+    assert!(seen > 0, "no right click opened a menu");
+    bad.dedup_by(|a, b| a.split(": ").nth(1) == b.split(": ").nth(1));
+    assert!(bad.is_empty(), "{} menus:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Dragging a part: the part buttons (previous / next / select pattern) in
+/// the anchor part's top-right corner do not stay behind at the press
+/// position, and every drag frame equals a full render.
+#[test]
+fn song_part_buttons_do_not_stay_behind_a_drag() {
+    use dreist_gui::app::MouseButton;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let body = ed.app.root.path_of("SongBody").unwrap();
+    let (bx, by) = ed.app.origin(&body);
+    let (bx, by) = (bx as f32, by as f32);
+    let send = |ed: &mut Editor, evs: Vec<UiEvent>| {
+        for e in evs {
+            ed.handle(&e);
+        }
+        let _ = ed.take_commands();
+    };
+    // A part on track 1, widened to two bars, then clicked: the anchor.
+    let ev = ed.app.mouse_move(bx + 5.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+    let song = |ed: &Editor| ed.model.doc.children.iter().find(|c| c.class == "SongSequencer").map(dreist_engine::song::Song::from_node).unwrap();
+    let part_end = |ed: &Editor| {
+        let p = song(ed).tracks[0][0].clone();
+        bx + ((p.start + p.length) * 16.0) as f32
+    };
+    let end = part_end(&ed);
+    let ev = ed.app.mouse_move(end - 1.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_move(end + 64.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_move(bx + 10.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+    ed.sync();
+    let buttons = |ed: &Editor| ed.app.root.find("PartSelectPatternButton").filter(|c| c.visible).map(|c| c.rect);
+    let at_rest = buttons(&ed).expect("the clicked part shows its buttons");
+    let _ = ed.render(1.0);
+    // Drag it right step by step: the buttons follow the part or hide.
+    let ev = ed.app.mouse_move(bx + 10.0, by + 30.0);
+    send(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    send(&mut ed, ev);
+    for k in 1..=6 {
+        let ev = ed.app.mouse_move(bx + 10.0 + k as f32 * 16.0, by + 30.0);
+        send(&mut ed, ev);
+        ed.animate();
+        let partial = ed.render_frame(1.0).clone();
+        let full = ed.render(1.0);
+        // Equal but for rounding where an edge is drawn twice.
+        let off = partial.data().iter().zip(full.data()).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        assert_eq!(off, 0, "drag step {k}: the frame differs from a full render");
+        if let Some(r) = buttons(&ed) {
+            assert!(r.x != at_rest.x, "drag step {k}: the part buttons stay at the press position");
+        }
+    }
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    send(&mut ed, ev);
+}
+
+/// Song timeline: a press jumps the song there, playing or stopped. While
+/// it plays a drag moves the marker only and the release jumps once.
+#[test]
+fn song_timeline_jumps_while_playing() {
+    use dreist_engine::binding::id;
+    use dreist_gui::app::MouseButton;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    if let Some(n) = ed.model.doc.children.iter_mut().find(|c| c.class == "SongSequencer") {
+        n.set("SongActive", 1);
+    } else {
+        let mut n = dreist_formats::Node::new("SongSequencer", None);
+        n.set("SongActive", 1);
+        ed.model.doc.children.push(n);
+    }
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let body = ed.app.root.path_of("SongBody").unwrap();
+    let (bx, by) = ed.app.origin(&body);
+    let (bx, by) = (bx as f32, by as f32);
+    let jumps = |ed: &mut Editor, evs: Vec<UiEvent>| -> Vec<f32> {
+        let mut out = Vec::new();
+        for e in evs {
+            ed.handle(&e);
+        }
+        for c in ed.take_commands() {
+            if let Command::Message(m) = c {
+                if m.kind == id::SET_CURRENT_TIME {
+                    out.push(m.value[0]);
+                }
+            }
+        }
+        out
+    };
+    for playing in [true, false] {
+        ed.model.playing = playing;
+        let ev = ed.app.mouse_move(bx + 64.0, by + 4.0);
+        jumps(&mut ed, ev);
+        let ev = ed.app.mouse_down(MouseButton::Left);
+        assert_eq!(jumps(&mut ed, ev).len(), 1, "playing {playing}: the press jumps");
+        let mut dragged = 0;
+        for k in 1..=4 {
+            let ev = ed.app.mouse_move(bx + 64.0 + k as f32 * 64.0, by + 4.0);
+            dragged += jumps(&mut ed, ev).len();
+        }
+        let ev = ed.app.mouse_up(MouseButton::Left);
+        let up = jumps(&mut ed, ev);
+        if playing {
+            assert_eq!(dragged, 0, "no jump per drag step while playing");
+            assert_eq!(up.len(), 1, "the release jumps once");
+            assert!(up[0] > 4.0, "to the dragged position: {up:?}");
+        } else {
+            assert!(dragged > 0, "stopped: the drag moves the current time");
+            assert!(up.is_empty());
+        }
+    }
+    // A press and release in place while playing: one jump only.
+    ed.model.playing = true;
+    let ev = ed.app.mouse_move(bx + 128.0, by + 4.0);
+    jumps(&mut ed, ev);
+    let ev = ed.app.mouse_down(MouseButton::Left);
+    assert_eq!(jumps(&mut ed, ev).len(), 1);
+    let ev = ed.app.mouse_up(MouseButton::Left);
+    assert!(jumps(&mut ed, ev).is_empty());
+}
+
+/// "Open parent folder in browser" shows the layer sample's folder on the
+/// Browser tab.
+#[test]
+fn pad_menu_opens_the_samples_folder_in_the_browser() {
+    let Some(mut ed) = blank_editor() else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-parent-{}", std::process::id())).join("Loops (128 BPM)");
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("a.wav");
+    std::fs::write(&wav, b"").unwrap();
+    let e = ed.model.engine;
+    ed.model.layer_mut(e, 0, 0).set("AudioFileName", wav.to_string_lossy().as_ref());
+    ed.model.utility_tab = 1;
+    ed.sync();
+    let path = pad_menu_pick(&mut ed, 0, "Open parent folder in browser... ▸");
+    let items = ed.app.menu.as_ref().expect("layer menu").items.clone();
+    let i = items.iter().position(|s| !s.starts_with('(') && !s.is_empty()).unwrap_or_else(|| panic!("{items:?}"));
+    ed.handle(&UiEvent::MenuSelected { anchor: path, name: "EditorPad".into(), index: i });
+    assert_eq!(ed.browser.as_ref().unwrap().dir.as_deref(), Some(dir.as_path()));
+    assert_eq!(ed.model.utility_tab, 0);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// A plugin window closed and opened again shows the same tabs, pad and
+/// browser folder, with the browser's toggles as they were.
+#[test]
+fn a_new_window_restores_the_last_view() {
+    let Some(mut ed) = blank_editor() else { return };
+    let root = std::env::temp_dir().join(format!("dreist-view-{}", std::process::id()));
+    let dir = root.join(".ACS1 Loops (128 BPM)");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("b.wav"), b"").unwrap();
+    std::fs::write(dir.join("a.wav"), b"").unwrap();
+    ed.browser.as_mut().unwrap().browse(root.clone());
+    ed.browser.as_mut().unwrap().browse(dir.clone());
+    {
+        let b = ed.browser.as_mut().unwrap();
+        (b.auto_load, b.slice_mode, b.preview_mode) = (true, true, true);
+    }
+    ed.model.editor_tab = 2;
+    ed.model.pad[0] = 5;
+    let v = ed.view_state();
+    let Some(mut fresh) = blank_editor() else { return };
+    fresh.restore_view(&v);
+    assert_eq!(fresh.model.editor_tab, 2);
+    assert_eq!(fresh.model.pad[0], 5);
+    let b = fresh.browser.as_ref().unwrap();
+    assert_eq!(b.dir.as_deref(), Some(dir.as_path()));
+    assert_eq!(b.previous_location(), Some(root.as_path()));
+    assert_eq!(b.entries.len(), 2);
+    assert!(b.auto_load && b.slice_mode && b.preview_mode);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The browser opens where any browser was last and keeps the Preview,
+/// Auto load and Slice buttons ([re:291f90] [re:26dff0]); all three
+/// start off until changed.
+#[test]
+fn browsers_start_where_the_last_one_was() {
+    let Some(mut ed) = blank_editor() else { return };
+    {
+        let b = ed.browser.as_ref().unwrap();
+        assert!(!b.preview_mode && !b.slice_mode && !b.auto_load);
+    }
+    let dir = std::env::temp_dir().join(format!("dreist-last-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    ed.browser.as_mut().unwrap().browse(dir.clone());
+    let page = ed.browser.as_ref().unwrap().page().to_vec();
+    let button = ed.app.ctrl(&page).and_then(|c| c.path_of("AutoAllocateButton")).map(|p| [page.clone(), p].concat()).unwrap();
+    ed.handle(&UiEvent::Clicked { path: button, name: "AutoAllocateButton".into(), id: 0, on: true });
+    let Some(next) = blank_editor() else { return };
+    let b = next.browser.as_ref().unwrap();
+    assert_eq!(b.dir.as_deref(), Some(dir.as_path()));
+    assert!(b.auto_load);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Dreist #168: a folder whose name starts with a dot is listed on Windows
+/// unless Windows marks it hidden; elsewhere dot names stay hidden, as in
+/// the original.
+#[test]
+fn browser_hides_what_the_system_hides() {
+    let dir = std::env::temp_dir().join(format!("dreist-hidden-{}", std::process::id()));
+    let dot = dir.join(".ACS1 Loops (128 BPM)");
+    std::fs::create_dir_all(&dot).unwrap();
+    std::fs::create_dir_all(dir.join("Kicks")).unwrap();
+    assert!(!browser::hidden(&dir.join("Kicks")));
+    assert_eq!(browser::hidden(&dot), !cfg!(windows));
+    #[cfg(windows)]
+    {
+        let ok = std::process::Command::new("attrib").arg("+h").arg(dir.join("Kicks")).status().is_ok_and(|s| s.success());
+        assert!(!ok || browser::hidden(&dir.join("Kicks")), "hidden attribute");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -81,6 +81,17 @@ impl Editor {
         }
     }
 
+    /// The preview voice's sample address and frame while it plays: the
+    /// slicer shows the frame when the voice plays its file ([re:34a990]),
+    /// repainting only the strips around the old and new position.
+    pub fn set_preview_position(&mut self, pos: Option<(usize, u32)>) {
+        let browser = self.browser.as_ref().and_then(|b| b.previewed.as_ref());
+        let frame = pos.and_then(|(ptr, f)| self.slicer.plays(ptr, browser).then_some(f));
+        for r in self.slicer.set_play(&self.app, frame) {
+            self.app.invalidate_rect(r);
+        }
+    }
+
     /// Transport state from the engine. A play / stop repaints the panels
     /// that draw it; a new step or song position only moves the pattern
     /// grid's and song body's playheads, so only those repaint.
@@ -260,6 +271,7 @@ impl Editor {
         for w in writes {
             dreist_engine::engine::doc::write_step(&mut self.model.doc, w.engine, w.pattern, w.track, w.step, &w.data);
         }
+        self.history.mark_modified();
         self.sync();
     }
 

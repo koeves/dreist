@@ -5,7 +5,7 @@
 
 mod accel;
 pub use dreist_editor_core::{command, options, uistate};
-use dreist_editor_core::{fxtext, swing, tabs, timeline, transmodvis, undo};
+use dreist_editor_core::{fxtext, swing, tabs, timeline, transmodvis, undo, unsaved};
 pub mod app;
 pub mod browser;
 mod conv;
@@ -114,6 +114,9 @@ enum FileAction {
     Save { part: project::Part, as_new: bool },
     SaveMidi,
     OpenMidi,
+    // New Preset after the unsaved-changes question: save first or not.
+    New { save: bool },
+    NewPreset,
 }
 
 /// [re:b86a03] [re:2761f5]: five entries,
@@ -254,6 +257,18 @@ pub struct Editor {
     popup_paths: dreist_gui::app::PathCache,
 }
 
+/// An editor window's view beyond the document ([`Editor::view_state`]).
+#[derive(Clone, Debug, Default)]
+pub struct ViewState {
+    bank: usize,
+    pad: [usize; model::ENGINES],
+    layer: [usize; model::ENGINES],
+    editor_tab: usize,
+    utility_tab: usize,
+    source: usize,
+    browser: Option<browser::BrowserView>,
+}
+
 #[derive(Debug)]
 pub struct EditorError(pub String);
 
@@ -274,6 +289,9 @@ impl Editor {
     pub fn new(theme: &str, model: Model) -> Result<Editor, EditorError> {
         // Unit tests restore no user's layout.
         let o = if cfg!(test) { options::Options::default() } else { options::Options::load() };
+        if !cfg!(test) {
+            dreist_engine::gsa::configure(options::slice_info_places(&o));
+        }
         Self::with_layout(theme, model, &o)
     }
 
@@ -599,6 +617,23 @@ impl Editor {
         ok
     }
 
+    /// What this window shows beyond the document (tabs, selections, the
+    /// browser), for the plugin instance's next window.
+    pub fn view_state(&self) -> ViewState {
+        let m = &self.model;
+        ViewState { bank: m.bank, pad: m.pad, layer: m.layer, editor_tab: m.editor_tab, utility_tab: m.utility_tab, source: m.source, browser: self.browser.as_ref().map(browser::Browser::view_state) }
+    }
+
+    /// Show what [`Editor::view_state`] kept from an earlier window.
+    pub fn restore_view(&mut self, v: &ViewState) {
+        let m = &mut self.model;
+        (m.bank, m.pad, m.layer, m.editor_tab, m.utility_tab, m.source) = (v.bank, v.pad, v.layer, v.editor_tab, v.utility_tab, v.source);
+        if let (Some(b), Some(bv)) = (self.browser.as_mut(), &v.browser) {
+            b.restore_view(bv);
+        }
+        self.sync();
+    }
+
     /// Replace the document (project loaded or reset).
     pub fn set_document(&mut self, doc: dreist_formats::Node) {
         self.retro.clear();
@@ -625,3 +660,5 @@ mod resize_tests;
 mod scroll_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_regress;

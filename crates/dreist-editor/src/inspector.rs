@@ -628,9 +628,16 @@ impl Inspector {
                         match c.name.as_str() {
                             "SampleName" => {
                                 c.text = if name.is_empty() { c.attr("placeholder").unwrap_or("").to_string() } else { name.clone() };
-                                // An empty slot reads as a light placeholder on
-                                // the dark table (dark on the selected row).
-                                c.style = if *valid || selected { "DarkTextInvisibleEditBoxStyle" } else { "EmptyLayerTextStyle" }.into();
+                                // Light on the dark table, dark on the selected
+                                // row; an empty slot's placeholder is dimmer.
+                                c.style = if selected {
+                                    "DarkTextInvisibleEditBoxStyle"
+                                } else if *valid {
+                                    "LightTextInvisibleEditBoxStyle"
+                                } else {
+                                    "EmptyLayerTextStyle"
+                                }
+                                .into();
                             }
                             "Mute" => {
                                 c.on = *m;
@@ -691,12 +698,11 @@ impl Inspector {
                     dreist_gui::app::MouseKind::Down => {
                         if let Some(hit) = env_hit(model, e, p, l, self.env_visible, &geo, *x, y) {
                             self.env_drag = Some(hit);
-                            // [re:fe47ed]: the span stays at least the
-                            // envelopes' end (not less the start marker)
-                            // until the release.
-                            let m = wave_markers(model, e, p, l, frames);
-                            let end = env_end_secs(rate, m.start, m.end, &layer_env_times(model, e, p, l, self.env_visible));
-                            self.span_freeze = Some(((end * rate as f64) as f32).max(frames as f32));
+                            // [re:fe47ed]: the span holds until the release
+                            // (it grows with the envelopes, never shrinks).
+                            // It starts at the span shown, so the press
+                            // leaves the display where it is.
+                            self.span_freeze = Some(span);
                             return true;
                         }
                     }
@@ -739,6 +745,16 @@ impl Inspector {
                         let orig = [m0.start, m0.end, m0.loop_start, m0.loop_end];
                         let k = (obj - 1) as usize;
                         out.push(msg(kinds[k], &idx, &[f as f32]));
+                        // Dragged past the display's edge: the view widens to
+                        // the marker at once (the original waits for the
+                        // release's auto zoom).
+                        let at = f as f32 / span;
+                        if at < v0 || at > v0 + vl {
+                            self.view = widen_view(self.view, at);
+                            if let (0, Some((e, p, l, f))) = (self.zoom_mode, &self.zoom_key) {
+                                self.zoom_memory.insert((*e, *p, *l), (f.clone(), self.view));
+                            }
+                        }
                         // Alt moves the pair together (start/end, loop start/end).
                         if app.mods.alt {
                             let other = k ^ 1;
@@ -769,7 +785,7 @@ impl Inspector {
             }
             // [re:7197ba]: ZoomIn ×2 / ×0.5 about the
             // sample under the mouse (its fraction of the file).
-            UiEvent::Wheel { path, overload, dy } if overload == "LayerWaveDisplay" => {
+            UiEvent::Wheel { path, overload, dy, .. } if overload == "LayerWaveDisplay" => {
                 let Some(w) = app.ctrl(path).map(|c| c.rect.w as f32) else { return false };
                 let Some((_, frames)) = self.layer_frames(model) else { return false };
                 let frames = self.layer_rate(model).map_or(frames, |r| self.span(model, frames, r) as u32);
@@ -838,7 +854,7 @@ impl Inspector {
                 true
             }
             // Wheel [re:207f1c]: the thumb moves 5 px.
-            UiEvent::Wheel { path, overload, dy } if overload == "WaveDisplayZoomSlider" && app.ctrl(path).is_some_and(|c| c.attr("layerZoom").is_some()) => {
+            UiEvent::Wheel { path, overload, dy, .. } if overload == "WaveDisplayZoomSlider" && app.ctrl(path).is_some_and(|c| c.attr("layerZoom").is_some()) => {
                 let Some(tw) = app.ctrl(path).map(|c| c.rect.w as f32) else { return false };
                 self.view = crate::zoomslider::clamp((self.view.0 + (if *dy > 0.0 { 5.0 } else { -5.0 }) / tw.max(1.0), self.view.1));
                 self.remember_view();
@@ -1064,20 +1080,16 @@ impl Inspector {
         // [re:fe47ed]: the display spans the file, or longer to fit the
         // shown envelopes, the waveform then ending before the right edge.
         let span = self.span(model, pk.frames as u32, pk.rate);
-        let n = pk.left().len();
         let cols = w as usize;
         let (v0, vl) = self.view;
-        let file_frac = span / pk.frames.max(1) as f32;
-        let frac_of = |x: f32| (v0 + x / w.max(1.0) * vl) * file_frac;
+        // Frame at column edge x, in f64: a long file has more frames than
+        // f32 resolves.
+        let frame_of = |x: f32| (v0 as f64 + x as f64 / w.max(1.0) as f64 * vl as f64) * span as f64;
         for x in 0..cols {
-            let fa = frac_of(x as f32);
-            let fb = frac_of(x as f32 + 1.0);
-            if fa >= 1.0 {
-                break;
-            }
-            let a = ((fa * n as f32) as usize).min(n - 1);
-            let b = ((fb * n as f32).ceil() as usize).max(a + 1).min(n);
-            let frame = (fa * pk.frames as f32) as u32;
+            let fa = frame_of(x as f32);
+            let fb = frame_of(x as f32 + 1.0);
+            let Some((lo, hi)) = pk.range(0, fa, fb) else { break };
+            let frame = fa as u32;
             let line = if frame < m.start || frame >= m.end {
                 disabled
             } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
@@ -1085,7 +1097,6 @@ impl Inspector {
             } else {
                 line
             };
-            let (lo, hi) = pk.left()[a..b].iter().fold((f32::MAX, f32::MIN), |(l0, h0), (l1, h1)| (l0.min(*l1), h0.max(*h1)));
             let y0 = wy + h / 2.0 - hi.clamp(-1.0, 1.0) * h / 2.0;
             let y1 = wy + h / 2.0 - lo.clamp(-1.0, 1.0) * h / 2.0;
             p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
@@ -1193,7 +1204,8 @@ impl Inspector {
                 let line_pts = poly.clone();
                 poly.push((poly.last().unwrap().0, y + ah));
                 poly.insert(0, (poly[0].0, y + ah));
-                p.fill_polygon(&poly, s.colour(WAVE_STYLE, "colEnvelopeBack", Colour::rgba(255, 192, 203, 255)).with_alpha(0.2));
+                // The fill colour carries its own alpha (the original: 0.2).
+                p.fill_polygon(&poly, s.colour(WAVE_STYLE, "colEnvelopeBack", Colour::rgba(255, 192, 203, 51)));
                 p.polyline(&line_pts, s.colour(WAVE_STYLE, "colEnvelopeLine", Colour::rgba(255, 192, 203, 255)), 1.0);
                 let geo = EnvGeo { w, y0: wy, h, v0, vl, span: frames, rate: pk.rate, start: m.start, end: m.end };
                 let grabbed = self.env_drag.filter(|d| d.0 == is_amp).map(|d| d.1);
@@ -1362,6 +1374,14 @@ fn display_span(frames: u32, rate: f32, start: u32, end: u32, t: &EnvTimes, free
     let env = env_end_secs(rate, start, end, t);
     let len = if env > 0.0 { ((env - start as f64 / rate.max(1.0) as f64) * rate as f64) as f32 } else { 0.0 };
     (frames as f32).max(len).max(freeze.unwrap_or(-1.0))
+}
+
+/// The view (start, size) widened to reach `at` (a fraction of the
+/// display span), within 0..1.
+fn widen_view((v0, vl): (f32, f32), at: f32) -> (f32, f32) {
+    let at = at.clamp(0.0, 1.0);
+    let (a, b) = (v0.min(at), (v0 + vl).max(at).min(1.0));
+    (a, (b - a).max(vl.min(1.0 - a)))
 }
 
 /// A view (start, size) in fractions of the file as fractions of the
@@ -1597,6 +1617,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn widen_view_reaches_the_marker() {
+        assert_eq!(widen_view((0.2, 0.3), 0.8), (0.2, 0.6));
+        assert_eq!(widen_view((0.5, 0.25), 0.1), (0.1, 0.65));
+        assert_eq!(widen_view((0.5, 0.5), 1.5), (0.5, 0.5));
+    }
 
     #[test]
     fn display_span_fits_the_envelopes() {

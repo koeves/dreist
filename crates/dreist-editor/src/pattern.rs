@@ -628,7 +628,16 @@ impl GridLayout {
         let view = model.pattern_view[model.engine];
         let (first, count) = model.visible_pads();
         let graph_h = (lay.row_h * 2.0).max(75.0).floor();
-        let first_row = view.v_scroll.min(count.saturating_sub(1));
+        // Scrolling stops once the last track's rows reach the bottom.
+        let (mut below, mut last_first) = (0.0f32, 0);
+        for r in (0..count).rev() {
+            below += lay.row_h + lanes_of(first + r).len() as f32 * graph_h;
+            if below > h as f32 {
+                last_first = r + 1;
+                break;
+            }
+        }
+        let first_row = view.v_scroll.min(last_first.min(count.saturating_sub(1)));
         let (mut y, mut track_y, mut graphs) = (0.0f32, Vec::new(), Vec::new());
         for t in first + first_row..first + count {
             if y >= h as f32 && !track_y.is_empty() {
@@ -1440,7 +1449,13 @@ impl PatternPanel {
                     10 => send_all(out, &vals.iter().rev().copied().collect::<Vec<_>>()),
                     12 => {
                         self.graph_menu = Some(true);
-                        app.open_menu(anchor, INSERTABLE.iter().map(|s| s.to_string()).collect(), None);
+                        let items = INSERTABLE.iter().map(|s| s.to_string()).collect();
+                        // From a graph row's menu: at the pointer, as that one.
+                        if self.graph_target.is_some() {
+                            app.open_menu_at_pointer(anchor, items, None);
+                        } else {
+                            app.open_menu(anchor, items, None);
+                        }
                         return false;
                     }
                     _ => {}
@@ -1911,7 +1926,7 @@ impl PatternPanel {
                 if menu_mode != mods.alt {
                     self.graph_target = Some((track, lane, step));
                     self.graph_menu = Some(false);
-                    app.open_menu(path, GRAPH_MENU.iter().map(|s| s.to_string()).collect(), None);
+                    app.open_menu_at_pointer(path, GRAPH_MENU.iter().map(|s| s.to_string()).collect(), None);
                     return false;
                 }
                 *g = GraphDrag { anchor: step, erase: true, ..GraphDrag::default() };
@@ -2455,7 +2470,11 @@ impl PatternPanel {
         let e = model.engine;
         let pat = self.drawn_pattern(model);
         let lay = self.grid_layout(model, &pat, c);
-        let (w, h) = ((lay.step_range().end as f32 - lay.first_step as f32) * lay.step_w, c.rect.h as f32);
+        let w = (lay.step_range().end as f32 - lay.first_step as f32) * lay.step_w;
+        // The grid ends with its last row (or graph row); below it is
+        // empty, as below the track list.
+        let rows_end = (0..lay.tracks).map(|r| lay.row_y(r) + lay.row_h).chain(lay.graphs.iter().map(|g| g.y + g.h)).fold(0.0f32, f32::max);
+        let h = rows_end.min(c.rect.h as f32);
         let pink = Colour::rgba(255, 200, 200, 255);
         let fill = s.colour(BACK_STYLE, "colFill", pink);
         let alt = s.colour(BACK_STYLE, "colAltFill", pink);
@@ -2558,6 +2577,7 @@ impl PatternPanel {
         // Pattern power off.
         if !model.pattern_power(e) {
             let col = s.colour(BACK_STYLE, "colPowerOverlay", Colour::BLACK);
+            let h = c.rect.h as f32;
             p.fill_rect(RectF::new(0.0, 0.0, c.rect.w as f32, h), col.with_alpha(0.3));
             let font = s.font(BACK_STYLE);
             let text = s.colour(BACK_STYLE, "colText", Colour::BLACK);
