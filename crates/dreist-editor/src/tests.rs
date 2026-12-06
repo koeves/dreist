@@ -1636,6 +1636,52 @@ fn automation_reaches_the_document() {
     assert!(ed.history.undo.is_empty());
 }
 
+/// Dreist #173 ([re:29be50] [re:271b80]): with Slice on, a press on an
+/// audio file opens the slicer on it and, with Preview on, also plays it;
+/// a press on another file switches the open slicer to it. Auto load with
+/// Preview loads the file and plays it.
+#[test]
+fn slice_and_auto_load_presses_preview_too() {
+    use dreist_gui::app::MouseKind;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = preview_files("slice-press");
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let ev = |kind, row: f32| UiEvent::Mouse { path: list.clone(), overload: "BrowserFileList".into(), kind, x: 5.0, y: row * 18.0 + 2.0 };
+    let previews = |cmds: &[Command]| cmds.iter().filter(|c| matches!(c, Command::Preview(Some(_)))).count();
+    {
+        let b = ed.browser.as_mut().unwrap();
+        (b.slice_mode, b.preview_mode) = (true, true);
+    }
+    ed.handle(&ev(MouseKind::Down, 0.0));
+    ed.handle(&ev(MouseKind::Up, 0.0));
+    assert_eq!(previews(&ed.take_commands()), 1, "Slice + Preview plays a.wav");
+    assert!(ed.slicer.open);
+    assert_eq!(ed.slicer.file.as_deref(), Some(dir.join("a.wav").as_path()));
+    ed.handle(&ev(MouseKind::Down, 1.0));
+    ed.handle(&ev(MouseKind::Up, 1.0));
+    assert_eq!(previews(&ed.take_commands()), 1, "and b.wav");
+    assert_eq!(ed.slicer.file.as_deref(), Some(dir.join("b.wav").as_path()), "the slicer follows the selection");
+    // Slice alone: the slicer follows without a sound.
+    ed.browser.as_mut().unwrap().preview_mode = false;
+    ed.handle(&ev(MouseKind::Down, 0.0));
+    assert_eq!(previews(&ed.take_commands()), 0);
+    assert_eq!(ed.slicer.file.as_deref(), Some(dir.join("a.wav").as_path()));
+    // Auto load + Preview, Slice off: loads and plays.
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let ev = |kind, row: f32| UiEvent::Mouse { path: list.clone(), overload: "BrowserFileList".into(), kind, x: 5.0, y: row * 18.0 + 2.0 };
+    {
+        let b = ed.browser.as_mut().unwrap();
+        (b.auto_load, b.preview_mode) = (true, true);
+    }
+    ed.handle(&ev(MouseKind::Down, 1.0));
+    let cmds = ed.take_commands();
+    assert_eq!(previews(&cmds), 1, "Auto load + Preview plays b.wav");
+    assert!(cmds.iter().any(|c| matches!(c, Command::Rebuild { .. })), "and loads it");
+    assert!(!ed.slicer.open);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn header_options_menu() {
     use dreist_engine::binding::id;

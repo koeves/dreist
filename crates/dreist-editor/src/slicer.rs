@@ -69,7 +69,7 @@ pub struct Slicer {
     shown: bool,
     closing: bool,
     pub open: bool,
-    file: Option<PathBuf>,
+    pub(crate) file: Option<PathBuf>,
     audio: Option<Audio>,
     /// All analysed slices (the `.gsa` / detector output).
     pub(crate) analysis: SliceFile,
@@ -301,7 +301,13 @@ impl Slicer {
         self.file = Some(file.to_path_buf());
         self.view = (0, n as u32);
         self.selected = None;
-        self.snapshot = Some(model.doc.clone());
+        // Another file while open ([re:34bd50]): Cancel still goes back to
+        // the document from before the slicer opened, and the panel's
+        // preview button goes off.
+        if !self.open || self.snapshot.is_none() {
+            self.snapshot = Some(model.doc.clone());
+        }
+        self.previewing = false;
         self.extracted = false;
         self.open = true;
         self.undo.clear();
@@ -314,6 +320,11 @@ impl Slicer {
         // Auto only links them when one is edited ([re:168d6a]).
         self.reslice();
         true
+    }
+
+    /// The panel's PreviewWave button is on.
+    pub fn previewing(&self) -> bool {
+        self.previewing
     }
 
     fn region(&self) -> (u32, u32) {
@@ -428,7 +439,7 @@ impl Slicer {
         if self.auto_load && self.tool == 3 {
             self.tool = 0;
         }
-        let (mode, tool, auto, multi, auto_load) = (self.mode, self.tool, self.auto_tempo, self.multi_layer, self.auto_load);
+        let (mode, tool, auto, multi, auto_load, previewing) = (self.mode, self.tool, self.auto_tempo, self.multi_layer, self.auto_load, self.previewing);
         let (sens, bpm, bars, beats, rex) = (self.sensitivity, self.analysis.bpm, self.analysis.bars, self.analysis.beats, self.rex);
         let Some(o) = app.ctrl_mut(&op) else { return };
         o.visible = open;
@@ -445,6 +456,7 @@ impl Slicer {
             }
             "BothButton" | "AudioButton" | "PatternButton" => c.visible = !auto_load,
             "AutoDetect" => c.on = auto,
+            "PreviewWave" => c.on = previewing,
             "SliceMode" => c.text = MODES[mode].into(),
             "Sensitivity" => {
                 c.visible = mode == 0;
