@@ -749,6 +749,31 @@ fn mixer_output_menu_routes_the_channel() {
     assert_eq!(super::mixer::output_items()[3], "S 2");
 }
 
+/// Dreist #186: the Layer Mixer's pan knobs show the layers' pan
+/// (`LayerPan`), not the pad's.
+#[test]
+fn layer_mixer_pan_knobs_show_the_layer_pan() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let e = ed.model.engine;
+    let pad = ed.model.pad[e];
+    ed.model.layer_mut(e, pad, 0).set("LayerPan", 0.1);
+    ed.model.layer_mut(e, pad, 1).set("LayerPan", 0.9);
+    ed.model.editor_tab = 3;
+    ed.sync();
+    fn knobs(c: &Ctrl, out: &mut Vec<f32>) {
+        if c.name == "PanKnob" && c.visible {
+            out.push(c.value);
+        }
+        if c.visible {
+            c.children.iter().for_each(|k| knobs(k, out));
+        }
+    }
+    let mut v = Vec::new();
+    knobs(&ed.app.root, &mut v);
+    assert!(v.len() >= 2, "layer strips: {v:?}");
+    assert!((v[0] - 0.1).abs() < 1e-4 && (v[1] - 0.9).abs() < 1e-4, "{v:?}");
+}
+
 #[test]
 fn mixer_pad_strip_right_click_opens_the_pad_menu() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
