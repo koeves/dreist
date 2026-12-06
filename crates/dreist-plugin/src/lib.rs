@@ -127,6 +127,9 @@ impl Default for DreistPlugin {
     }
 }
 
+/// How long the last instance waits for background jobs on its way out.
+const JOBS_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl Drop for DreistPlugin {
     fn drop(&mut self) {
         // No thread of this plugin may outlive it: the host can unload the
@@ -135,6 +138,11 @@ impl Drop for DreistPlugin {
         // The next instance reports to the diagnostics log (the last one
         // stops the log's thread).
         dreist_engine::diag::release(self.diag_id);
+        // The last instance also waits for the background jobs (preview
+        // decodes, waveforms, exports, searches) of every instance.
+        if dreist_engine::diag::instances() == 0 && !dreist_engine::jobs::wait_idle(JOBS_WAIT) {
+            nih_log!("background jobs still running at unload");
+        }
     }
 }
 
