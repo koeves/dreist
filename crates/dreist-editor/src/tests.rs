@@ -2866,6 +2866,48 @@ fn slicer_slides_over_the_main_panel() {
     }
 }
 
+/// Dreist #187: a stereo file shows two lanes in the slice view, left
+/// above right; a file loud on the left and silent on the right draws in
+/// the upper lane only.
+#[test]
+fn slicer_draws_stereo_files_in_two_lanes() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-stereo-lanes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("left only.wav");
+    let left: Vec<f32> = (0..44100).map(|i| (i as f32 * 0.05).sin() * 0.9).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &vec![0.0; 44100]).unwrap();
+    let quiet = dir.join("quiet.wav");
+    dreist_engine::write_wav(&quiet, 44100, &vec![0.0; 44100], &vec![0.0; 44100]).unwrap();
+    assert!(ed.open_slicer(&quiet));
+    std::thread::sleep(std::time::Duration::from_millis(370));
+    ed.animate();
+    let wave = find_overload(&ed.app.root, "SliceWaveEditor", None, &mut Vec::new()).expect("slice view");
+    let r = ed.app.abs_rect(&wave);
+    let top = r.y + crate::timeline::WAVE_TOP as i32;
+    let lane = (r.y + r.h - top) / 2;
+    let silent = ed.render_frame(1.0).clone();
+    assert!(ed.open_slicer(&f));
+    ed.app.dirty = true;
+    let loud = ed.render_frame(1.0).clone();
+    let changed = |y0: i32, y1: i32| {
+        let mut n = 0;
+        for y in y0..y1 {
+            for x in (r.x + 4)..(r.x + r.w - 4) {
+                if loud.pixel(x as u32, y as u32) != silent.pixel(x as u32, y as u32) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let (upper, lower) = (changed(top, top + lane), changed(top + lane, top + 2 * lane));
+    assert!(upper > 1000, "the left channel fills the upper lane: {upper}");
+    assert!(lower * 10 < upper, "the silent right channel leaves the lower lane as it was: {lower} vs {upper}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn modulated_knob_centre_edits_the_base_and_ring_the_depth() {
     use dreist_gui::app::MouseButton;
@@ -4870,6 +4912,47 @@ fn path_of_overload(c: &dreist_gui::ctrl::Ctrl, class: &str) -> Option<Vec<usize
         }
     }
     None
+}
+
+/// Dreist #187: the layer display shows a stereo sample in two lanes too.
+#[test]
+fn layer_display_draws_stereo_files_in_two_lanes() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-layer-lanes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (loud, quiet) = (dir.join("left only.wav"), dir.join("quiet.wav"));
+    let left: Vec<f32> = (0..44100).map(|i| (i as f32 * 0.05).sin() * 0.9).collect();
+    dreist_engine::write_wav(&loud, 44100, &left, &vec![0.0; 44100]).unwrap();
+    dreist_engine::write_wav(&quiet, 44100, &vec![0.0; 44100], &vec![0.0; 44100]).unwrap();
+    let e = ed.model.engine;
+    let shot = |ed: &mut Editor, f: &std::path::Path| {
+        ed.model.layer_mut(e, 0, 0).set("AudioFileName", f.to_string_lossy());
+        ed.sync();
+        ed.app.dirty = true;
+        ed.render_frame(1.0).clone()
+    };
+    let silent = shot(&mut ed, &quiet);
+    let sound = shot(&mut ed, &loud);
+    let wp = path_of_overload(&ed.app.root, "LayerWaveDisplay").expect("layer wave display");
+    let r = ed.app.abs_rect(&wp);
+    let top = r.y + crate::timeline::WAVE_TOP as i32;
+    let lane = (r.y + r.h - top) / 2;
+    let changed = |y0: i32, y1: i32| {
+        let mut n = 0;
+        for y in y0..y1 {
+            for x in (r.x + 8)..(r.x + r.w - 8) {
+                if sound.pixel(x as u32, y as u32) != silent.pixel(x as u32, y as u32) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let (upper, lower) = (changed(top, top + lane), changed(top + lane, top + 2 * lane));
+    assert!(upper > 500, "the left channel fills the upper lane: {upper}");
+    assert!(lower * 10 < upper, "the silent right channel leaves the lower lane as it was: {lower} vs {upper}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Pressing an envelope handle keeps the layer display's scale: the

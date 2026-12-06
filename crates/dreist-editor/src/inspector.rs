@@ -1066,13 +1066,25 @@ impl Inspector {
         let (wy, full_h) = (crate::timeline::WAVE_TOP, h);
         let h = (full_h - wy).max(1.0);
         let centre = s.colour(WAVE_STYLE, "colCenterLine", purple);
-        p.line(0.0, wy + (h / 2.0).floor() + 0.5, w, wy + (h / 2.0).floor() + 0.5, centre.with_alpha(0.5), 1.0);
+        let centre_line = |p: &mut Painter, y: f32, lh: f32| p.line(0.0, y + (lh / 2.0).floor() + 0.5, w, y + (lh / 2.0).floor() + 0.5, centre.with_alpha(0.5), 1.0);
         let Some(path) = model.layer_sample(e, pad, l) else {
+            centre_line(p, wy, h);
             p.fill_rect(RectF::new(0.0, 0.0, w, wy), s.colour(WAVE_STYLE, "colTimelineBackground", purple));
             return;
         };
         let mut cache = self.peaks.borrow_mut();
-        let Some(pk) = cache.get(&path) else { return };
+        let Some(pk) = cache.get(&path) else {
+            centre_line(p, wy, h);
+            return;
+        };
+        // One lane per channel, left above right, each the waveform height
+        // over the channel count (integer division, no gap; [re:3ce5a0],
+        // [re:3ce420], [re:36cf20]).
+        let lanes = pk.channels.len().max(1);
+        let lane_h = if lanes > 1 { ((h as i32) / lanes as i32) as f32 } else { h };
+        for k in 0..lanes {
+            centre_line(p, wy + k as f32 * lane_h, lane_h);
+        }
         let line = s.colour(WAVE_STYLE, "colLine", purple);
         let disabled = s.colour(WAVE_STYLE, "colLineDisabled", line);
         let looping_col = s.colour(WAVE_STYLE, "colLineLooping", line);
@@ -1085,21 +1097,24 @@ impl Inspector {
         // Frame at column edge x, in f64: a long file has more frames than
         // f32 resolves.
         let frame_of = |x: f32| (v0 as f64 + x as f64 / w.max(1.0) as f64 * vl as f64) * span as f64;
-        for x in 0..cols {
-            let fa = frame_of(x as f32);
-            let fb = frame_of(x as f32 + 1.0);
-            let Some((lo, hi)) = pk.range(0, fa, fb) else { break };
-            let frame = fa as u32;
-            let line = if frame < m.start || frame >= m.end {
-                disabled
-            } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
-                looping_col
-            } else {
-                line
-            };
-            let y0 = wy + h / 2.0 - hi.clamp(-1.0, 1.0) * h / 2.0;
-            let y1 = wy + h / 2.0 - lo.clamp(-1.0, 1.0) * h / 2.0;
-            p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
+        for k in 0..lanes {
+            let ly = wy + k as f32 * lane_h;
+            for x in 0..cols {
+                let fa = frame_of(x as f32);
+                let fb = frame_of(x as f32 + 1.0);
+                let Some((lo, hi)) = pk.range(k, fa, fb) else { break };
+                let frame = fa as u32;
+                let line = if frame < m.start || frame >= m.end {
+                    disabled
+                } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
+                    looping_col
+                } else {
+                    line
+                };
+                let y0 = ly + lane_h / 2.0 - hi.clamp(-1.0, 1.0) * lane_h / 2.0;
+                let y1 = ly + lane_h / 2.0 - lo.clamp(-1.0, 1.0) * lane_h / 2.0;
+                p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
+            }
         }
         // Timeline ([re:ad103f]) and the marker strip, over the span
         // ([re:e08975]).

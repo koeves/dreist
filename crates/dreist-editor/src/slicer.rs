@@ -52,8 +52,10 @@ pub enum Extract {
 struct Audio {
     /// The file, shared with the preview voice.
     data: std::sync::Arc<dreist_dsp::voice::SampleData>,
-    /// (min, max) per `BUCKET` frames.
+    /// (min, max) per `BUCKET` frames, both channels (the zoom overview).
     buckets: Vec<(f32, f32)>,
+    /// (min, max) per `BUCKET` frames of each channel (the lanes).
+    lanes: Vec<Vec<(f32, f32)>>,
 }
 
 /// Slide animation tags.
@@ -266,6 +268,8 @@ impl Slicer {
         if n == 0 {
             return false;
         }
+        let peaks = |ch: &[f32]| ch.chunks(BUCKET).map(|c| c.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)))).collect::<Vec<_>>();
+        let lanes: Vec<Vec<(f32, f32)>> = std::iter::once(peaks(&data.left)).chain(data.right.as_deref().map(peaks)).collect();
         let buckets = (0..n.div_ceil(BUCKET))
             .map(|b| {
                 let s = &data.left[b * BUCKET..((b + 1) * BUCKET).min(n)];
@@ -299,7 +303,7 @@ impl Slicer {
         if analysis.end == 0 || analysis.end as usize > n {
             analysis.end = n as u32;
         }
-        self.audio = Some(Audio { data: std::sync::Arc::new(data), buckets });
+        self.audio = Some(Audio { data: std::sync::Arc::new(data), buckets, lanes });
         self.analysis = analysis;
         self.file = Some(file.to_path_buf());
         self.view = (0, n as u32);
@@ -1148,20 +1152,28 @@ impl Slicer {
                 let Some(a) = &self.audio else { return true };
                 let (v0, v1) = self.view;
                 let top = crate::timeline::WAVE_TOP;
-                let (wh, mid) = (h - top, top + (h - top) / 2.0);
+                let wh = h - top;
                 let per = (v1 - v0) as f32 / w.max(1.0);
-                for px in 0..w as usize {
-                    let f0 = (v0 as f32 + px as f32 * per) as usize;
-                    let f1 = ((v0 as f32 + (px + 1) as f32 * per) as usize).max(f0 + 1).min(a.data.left.len());
-                    let (lo, hi) = if per >= BUCKET as f32 {
-                        a.buckets[f0 / BUCKET..(f1.div_ceil(BUCKET)).min(a.buckets.len())].iter().fold((f32::MAX, f32::MIN), |(l, hh), &(x, y)| (l.min(x), hh.max(y)))
-                    } else {
-                        a.data.left[f0.min(a.data.left.len() - 1)..f1.max(f0.min(a.data.left.len() - 1) + 1)].iter().fold((f32::MAX, f32::MIN), |(l, hh), &x| (l.min(x), hh.max(x)))
-                    };
-                    if lo <= hi {
-                        let half = wh / 2.0 * 0.95;
-                        let (y0, y1) = (mid - hi * half, mid - lo * half);
-                        p.fill_rect(RectF::new(px as f32, y0, 1.0, (y1 - y0).max(1.0)), wave);
+                // One lane per channel, left above right, each the waveform
+                // height over the channel count (integer division, no gap;
+                // [re:3ce5a0], [re:3ce420], [re:36cf20]).
+                let chans: Vec<(&[f32], &[(f32, f32)])> = std::iter::once(&a.data.left[..]).chain(a.data.right.as_deref()).zip(a.lanes.iter().map(|l| &l[..])).collect();
+                let lane_h = if chans.len() > 1 { ((wh as i32) / chans.len() as i32) as f32 } else { wh };
+                for (k, (frames, peaks)) in chans.iter().enumerate() {
+                    let mid = top + k as f32 * lane_h + lane_h / 2.0;
+                    let half = lane_h / 2.0 * 0.95;
+                    for px in 0..w as usize {
+                        let f0 = (v0 as f32 + px as f32 * per) as usize;
+                        let f1 = ((v0 as f32 + (px + 1) as f32 * per) as usize).max(f0 + 1).min(frames.len());
+                        let (lo, hi) = if per >= BUCKET as f32 {
+                            peaks[f0 / BUCKET..(f1.div_ceil(BUCKET)).min(peaks.len())].iter().fold((f32::MAX, f32::MIN), |(l, hh), &(x, y)| (l.min(x), hh.max(y)))
+                        } else {
+                            frames[f0.min(frames.len() - 1)..f1.max(f0.min(frames.len() - 1) + 1)].iter().fold((f32::MAX, f32::MIN), |(l, hh), &x| (l.min(x), hh.max(x)))
+                        };
+                        if lo <= hi {
+                            let (y0, y1) = (mid - hi * half, mid - lo * half);
+                            p.fill_rect(RectF::new(px as f32, y0, 1.0, (y1 - y0).max(1.0)), wave);
+                        }
                     }
                 }
                 // Selected slice region.
