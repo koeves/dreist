@@ -281,8 +281,8 @@ TM = dict(optDrawBorder="false", colBorder="Transparent", colModulationIndicatio
           colFill="PanelAltDark", colAltFill="EditorMedium", colHandleBorder="PanelBrightest", colHandleFill="PanelDarkest",
           colModulationPos="EditorAltDarkest", colDepth="EditorAltBrightestAlpha05")
 # All seven transmod layers: depth zones, handles, the selected-source
-# indication and the modulated outline (dreist-gui `optTransmodLayers`).
-S("TransmodStyle", kind="CtrlTransmodStyle", optDrawModTrack="true", optTransmodLayers="true", **TM)
+# indication and the modulated outline (dreist-gui `optTransmodLayers`), with handle lines (`optHandleLines`).
+S("TransmodStyle", kind="CtrlTransmodStyle", optDrawModTrack="true", optTransmodLayers="true", optHandleLines="true", **TM)
 S("TransmodSliderStyle", "TransmodStyle", "CtrlTransmodStyle", optModStrip="true")
 S("MiniSequencerStyle", colFill="EditorAltMedium", colBorder="EditorAltMedium", colAltFill="EditorBrightest", colDisabledOverlay="PanelMediumAlpha05")
 
