@@ -7,6 +7,7 @@ mod accel;
 pub use dreist_editor_core::{command, options, uistate};
 use dreist_editor_core::{fxtext, swing, tabs, timeline, transmodvis, undo, unsaved};
 pub mod app;
+pub mod beat;
 pub mod browser;
 mod conv;
 mod convertor;

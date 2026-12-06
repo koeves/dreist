@@ -13,6 +13,8 @@ dreist-dsp.workspace = true
 dreist-gui.workspace = true
 dreist-editor-core.workspace = true
 dreist-host.workspace = true
+# The slicer's beat detection (the version dreist-dsp uses).
+rustfft = "6"
 
 [dev-dependencies]
 # The tests keep options and settings out of the user's settings folder.

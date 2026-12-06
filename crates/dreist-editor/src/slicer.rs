@@ -18,6 +18,10 @@
 //!   then the allocation manager assigns slices to pads (and the pattern).
 //! - Revert [re:db19a5] (Cancel) restores the engine saved when the
 //!   panel opened.
+//! - Dreist addition: without a `.gsa`, a REX tempo or a loop length that
+//!   gives the tempo, the beat is detected ([`crate::beat`]); the BPM, the
+//!   bars and a region of whole bars from the first downbeat are filled in,
+//!   and Start / End then snap to bar lines (Alt drags freely).
 //! - [re:b13346] / slice markers [re:be5846]:
 //!   a line per slice with a 12×10 head at the top (filled box when locked,
 //!   else a triangle, yellow when selected, Slate otherwise).
@@ -119,6 +123,9 @@ pub struct Slicer {
     region_drag: Option<bool>,
     /// The slice the Drag tool is dragging: its frames and number.
     pub drag_slice: Option<(u32, u32, usize)>,
+    /// A downbeat (frame) found by the beat detection or the loop length:
+    /// bar lines run from it at the panel's BPM and Start / End snap to them.
+    pub(crate) downbeat: Option<f64>,
 }
 
 impl Slicer {
@@ -213,6 +220,7 @@ impl Slicer {
             timeline_menu: None,
             region_drag: None,
             drag_slice: None,
+            downbeat: None,
         };
         let Some(mut p) = panel else { return Ok(out) };
         p.name = "SlicePanel".into();
@@ -277,6 +285,7 @@ impl Slicer {
             })
             .collect();
         let gsa = file.with_extension("gsa");
+        let mut downbeat = None;
         let mut analysis = match &rex_c {
             Some(c) => {
                 let mut a = SliceFile::new(n as u32);
@@ -287,9 +296,11 @@ impl Slicer {
             }
             // No `.gsa` ([re:3df5f2]): a fresh analysis whose tempo, bars and
             // beats are guessed from the length or the file name.
+            // Dreist: the beat detection fills in the tempo and a region of
+            // whole bars (see [`detect_tempo`]).
             None => SliceFile::load(&gsa).unwrap_or_else(|| {
                 let mut a = SliceFile::analyze(&data.left, data.right.as_deref());
-                (a.bpm, a.bars, a.beats, _) = dreist_engine::engine::guess_key_data(n as u32, data.sample_rate, Some(file));
+                downbeat = detect_tempo(&mut a, &data, file);
                 a
             }),
         };
@@ -299,6 +310,7 @@ impl Slicer {
         }
         self.audio = Some(Audio { data: std::sync::Arc::new(data), buckets });
         self.analysis = analysis;
+        self.downbeat = downbeat;
         self.file = Some(file.to_path_buf());
         self.view = (0, n as u32);
         self.selected = None;
@@ -319,6 +331,16 @@ impl Slicer {
 
     fn region(&self) -> (u32, u32) {
         (self.analysis.start, self.analysis.end)
+    }
+
+    fn sample_rate(&self) -> f32 {
+        self.audio.as_ref().map(|a| a.data.sample_rate).unwrap_or(44100.0)
+    }
+
+    /// The bar grid: the panel's BPM from the detected downbeat, else from
+    /// the region's start.
+    pub(crate) fn grid(&self) -> crate::beat::BeatGrid {
+        crate::beat::BeatGrid::new(self.analysis.bpm as f64, self.sample_rate(), self.downbeat.unwrap_or(self.analysis.start as f64))
     }
 
     /// Zoom slider thumb (x, width) in a track `tw` wide: start and size as
@@ -828,7 +850,13 @@ impl Slicer {
                 if let Some(end) = self.region_drag {
                     match kind {
                         MouseKind::Drag => {
-                            let f = self.frame_at(*x, w).min(self.frames());
+                            let mut f = self.frame_at(*x, w).min(self.frames());
+                            // Dreist: with a detected beat the markers snap
+                            // to bar lines and the tempo stays (Alt: free).
+                            let snap = self.downbeat.is_some() && !app.mods.alt;
+                            if snap {
+                                f = snap_to_bar(&self.grid(), f, self.frames());
+                            }
                             let (a, b) = self.region();
                             if end {
                                 self.analysis.end = f.max(a + MIN_REGION).min(self.frames());
@@ -836,9 +864,13 @@ impl Slicer {
                                 self.analysis.start = f.min(b.saturating_sub(MIN_REGION));
                             }
                             if self.auto_tempo {
-                                self.tempo_from_bars();
+                                if snap {
+                                    self.bars_from_tempo();
+                                } else {
+                                    self.tempo_from_bars();
+                                }
                             }
-                            if self.mode == 1 {
+                            if self.mode != 0 {
                                 self.reslice();
                             } else {
                                 self.update_pattern();
@@ -1217,6 +1249,51 @@ impl Slicer {
     }
 }
 
+/// A tempo in the file name as the original reads it: the first run of
+/// digits, if in 85..=180.
+fn name_tempo(file: &Path) -> Option<f64> {
+    let stem = file.file_stem()?.to_string_lossy().into_owned();
+    let digits: String = stem.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<f64>().ok().filter(|t| (85.0..=180.0).contains(t))
+}
+
+/// Tempo, bars, beats and region of a fresh analysis, and the downbeat
+/// the bar lines run from (`None`: no beat found).
+/// - The original's guess (loop length, file name, else 120) when no beat
+///   is found (under 1.5 s, no steady beat).
+/// - A tempo in the file name narrows the search to it.
+/// - Audio starting on a downbeat and lasting whole bars (3 % either way) is
+///   a loop: the tempo comes from its length, the region is the whole file.
+/// - Otherwise the detected tempo (two decimals) and the whole bars from
+///   the first downbeat.
+fn detect_tempo(a: &mut SliceFile, data: &dreist_dsp::voice::SampleData, file: &Path) -> Option<f64> {
+    let n = data.left.len() as u32;
+    let sr = data.sample_rate;
+    (a.bpm, a.bars, a.beats, _) = dreist_engine::engine::guess_key_data(n, sr, Some(file));
+    let g = crate::beat::track(&data.left, data.right.as_deref(), sr, name_tempo(file))?;
+    let beats = n as f64 / g.period;
+    let bars = (beats / 4.0).round();
+    if bars >= 1.0 && (beats / (bars * 4.0) - 1.0).abs() <= 0.03 && g.downbeat <= 0.03 * g.bar() {
+        a.bpm = (bars * 4.0 * 60.0 * sr as f64 / n as f64) as f32;
+        (a.start, a.end, a.bars, a.beats) = (0, n, bars as f32, 0.0);
+        return Some(0.0);
+    }
+    a.bpm = ((g.bpm * 100.0).round() / 100.0) as f32;
+    if let Some((s, e, bars)) = g.bar_region(n) {
+        (a.start, a.end, a.bars, a.beats) = (s, e, bars as f32, 0.0);
+    }
+    Some(g.downbeat)
+}
+
+/// `f` on the nearest bar line inside the file.
+fn snap_to_bar(grid: &crate::beat::BeatGrid, f: u32, frames: u32) -> u32 {
+    let b = grid.nearest_bar(f as f64);
+    if b < 0.0 {
+        return (b + grid.bar()).round().clamp(0.0, frames as f64) as u32;
+    }
+    (b.round() as u32).min(frames)
+}
+
 /// Frames shown for a zoom slider thumb at `x`, `w` wide, in a track `tw`
 /// wide over `n` frames (size at least `min`).
 fn zoom_view(x: f32, w: f32, tw: f32, n: u32, min: f32) -> (u32, u32) {
@@ -1329,6 +1406,7 @@ mod tests {
             timeline_menu: None,
             region_drag: None,
             drag_slice: None,
+            downbeat: None,
         }
     }
 
@@ -1371,5 +1449,48 @@ mod tests {
         // Chop 2 over 44100 frames plus the locked slice at 1000.
         assert_eq!(s.slice_span(1500), Some((1000, 22050)));
         assert_eq!(s.slice_span(30000), Some((22050, 44100)));
+    }
+
+    #[test]
+    fn detected_beat_fills_tempo_and_whole_bars() {
+        let dir = std::env::temp_dir().join(format!("dreist-slicer-beat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 10 s at 125 BPM: no loop length, no tempo in the name.
+        let wav = dir.join("song.wav");
+        let v = crate::beat::tests::drums(125.0, 10.0, 0.4);
+        dreist_engine::write_wav(&wav, 44100, &v, &v).unwrap();
+        let mut s = blank();
+        s.open = false;
+        let model = Model::new(crate::project::new_document());
+        assert!(s.start(&model, &wav));
+        assert!((s.analysis.bpm - 125.0).abs() < 0.02, "{}", s.analysis.bpm);
+        let bar = 4.0 * 60.0 / 125.0 * 44100.0;
+        assert!((s.analysis.start as f64 - 0.4 * 44100.0).abs() < 220.0, "{}", s.analysis.start);
+        assert_eq!((s.analysis.bars, s.analysis.beats), (5.0, 0.0));
+        assert!((s.analysis.end as f64 - (s.analysis.start as f64 + 5.0 * bar)).abs() < 2.0);
+        // Start / End snap to the bar lines.
+        let g = s.grid();
+        assert_eq!(snap_to_bar(&g, (0.4 * 44100.0 + bar * 1.2) as u32, s.frames()), (g.downbeat + bar).round() as u32);
+        assert_eq!(snap_to_bar(&g, 100, s.frames()), g.downbeat.round() as u32);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loops_take_the_tempo_from_their_length() {
+        let dir = std::env::temp_dir().join(format!("dreist-slicer-loop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Four bars at 97 BPM, 20 frames short of exact.
+        let wav = dir.join("break.wav");
+        let mut v = crate::beat::tests::drums(97.0, 4.0 * 4.0 * 60.0 / 97.0, 0.0);
+        v.truncate(v.len() - 20);
+        dreist_engine::write_wav(&wav, 44100, &v, &v).unwrap();
+        let mut s = blank();
+        let model = Model::new(crate::project::new_document());
+        assert!(s.start(&model, &wav));
+        assert!((s.analysis.bpm - 97.0).abs() < 0.01, "{}", s.analysis.bpm);
+        assert_eq!((s.analysis.start, s.analysis.end, s.analysis.bars), (0, v.len() as u32, 4.0));
+        assert_eq!(name_tempo(Path::new("/a/Break 92 Am.wav")), Some(92.0));
+        assert_eq!(name_tempo(Path::new("/a/Track 01.wav")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
