@@ -4948,3 +4948,22 @@ fn song_timeline_jumps_while_playing() {
     let ev = ed.app.mouse_up(MouseButton::Left);
     assert!(jumps(&mut ed, ev).is_empty());
 }
+
+/// Dreist #168: a folder whose name starts with a dot is listed on Windows
+/// unless Windows marks it hidden; elsewhere dot names stay hidden, as in
+/// the original.
+#[test]
+fn browser_hides_what_the_system_hides() {
+    let dir = std::env::temp_dir().join(format!("dreist-hidden-{}", std::process::id()));
+    let dot = dir.join(".ACS1 Loops (128 BPM)");
+    std::fs::create_dir_all(&dot).unwrap();
+    std::fs::create_dir_all(dir.join("Kicks")).unwrap();
+    assert!(!browser::hidden(&dir.join("Kicks")));
+    assert_eq!(browser::hidden(&dot), !cfg!(windows));
+    #[cfg(windows)]
+    {
+        let ok = std::process::Command::new("attrib").arg("+h").arg(dir.join("Kicks")).status().is_ok_and(|s| s.success());
+        assert!(!ok || browser::hidden(&dir.join("Kicks")), "hidden attribute");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
