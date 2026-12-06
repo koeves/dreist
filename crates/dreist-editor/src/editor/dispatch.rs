@@ -301,6 +301,11 @@ impl Editor {
             changed |= self.tools_help_menu(ev);
             changed |= self.text_commit(ev);
             if let Some(f) = self.browser.as_mut().and_then(|b| b.slice_request.take()) {
+                // The panel's own region preview stops, unless the browser
+                // just started the new file's (one preview voice).
+                if self.slicer.open && self.slicer.previewing() && !self.outbox.iter().any(|c| matches!(c, Command::Preview(Some(_)))) {
+                    self.outbox.push(crate::command::msg(dreist_engine::binding::id::STOP_PREVIEW, &[], &[]));
+                }
                 self.slicer.auto_load = self.browser.as_ref().is_some_and(|b| b.auto_load());
                 changed |= self.slicer.start(&self.model, &f);
                 self.slicer.flush(&mut self.model, &mut self.outbox);
@@ -607,6 +612,7 @@ impl Editor {
         let gesture =
             matches!(ev, UiEvent::ValueChanged { .. } | UiEvent::Mouse { kind: dreist_gui::app::MouseKind::Down | dreist_gui::app::MouseKind::RightDown | dreist_gui::app::MouseKind::Drag, .. });
         let before = (!self.history.mid_gesture(gesture)).then(|| self.model.doc.clone());
+        let saves = self.history.saves();
         let n = self.outbox.len();
         let sel_before = (self.model.engine, self.model.pad[self.model.engine], self.model.layer[self.model.engine]);
         let mut changed = self.route(ev);
@@ -647,6 +653,7 @@ impl Editor {
         let label = if doc_changed { self.undo_label(ev) } else { String::new() };
         let limit = self.undo_limit();
         self.history.after_event(gesture, before, doc_changed, label, limit);
+        self.history.settle(saves);
         if changed || self.outbox.len() > n {
             self.sync();
         }
