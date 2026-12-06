@@ -258,6 +258,46 @@ fn run_configs(name: &str, configs: &[Config]) {
     }
 }
 
+/// Dreist #173: with Slice and Preview on, browser presses open the slicer
+/// and play the file; further presses switch the open slicer to them.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_follows_browser_presses() {
+    use dreist_gui::app::MouseButton;
+    use dreist_gui::keys::Key;
+    let (dir, files) = samples("slice-press");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the samples folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
+    for name in ["SliceModeButton", "PreviewButton"] {
+        let rel = d.app().ctrl(&page).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"));
+        d.step(format!("click {name}"));
+        d.click(&[page.clone(), rel].concat());
+    }
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    for row in [1usize, 3, 0] {
+        d.step(format!("press browser row {row}"));
+        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
+        d.settle(30);
+        assert!(d.s.ed.slicer.open, "the slicer is open after row {row}");
+        let name = d.s.ed.slicer.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let want = d.s.ed.browser.as_ref().unwrap().entry_paths()[row].file_name().map(|n| n.to_string_lossy().into_owned());
+        assert_eq!(name, want, "the slicer shows row {row}'s file");
+    }
+    let _ = files;
+    d.step("Escape");
+    d.key(Key::Named("Escape"));
+    d.settle(30);
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn everyday_work_at_the_default_size() {
@@ -359,44 +399,4 @@ fn song_work(d: &mut Driver<Hosted>) {
     for _ in 0..8 {
         d.cmd_key("z");
     }
-}
-
-/// Dreist #173: with Slice and Preview on, browser presses open the slicer
-/// and play the file; further presses switch the open slicer to them.
-#[test]
-#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
-fn slicer_follows_browser_presses() {
-    use dreist_gui::app::MouseButton;
-    use dreist_gui::keys::Key;
-    let (dir, files) = samples("slice-press");
-    let Some(mut d) = driver(1.0) else { return };
-    d.step("browse the samples folder");
-    if let Some(b) = d.s.ed.browser.as_mut() {
-        b.browse(dir.clone());
-    }
-    d.s.ed.sync();
-    d.frame();
-    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
-    for name in ["SliceModeButton", "PreviewButton"] {
-        let rel = d.app().ctrl(&page).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"));
-        d.step(format!("click {name}"));
-        d.click(&[page.clone(), rel].concat());
-    }
-    let list = find(&mut d, "BrowserFileList").expect("file list");
-    let r = d.app().abs_rect(&list);
-    for row in [1usize, 3, 0] {
-        d.step(format!("press browser row {row}"));
-        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
-        d.settle(30);
-        assert!(d.s.ed.slicer.open, "the slicer is open after row {row}");
-        let name = d.s.ed.slicer.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let want = d.s.ed.browser.as_ref().unwrap().entry_paths()[row].file_name().map(|n| n.to_string_lossy().into_owned());
-        assert_eq!(name, want, "the slicer shows row {row}'s file");
-    }
-    let _ = files;
-    d.step("Escape");
-    d.key(Key::Named("Escape"));
-    d.settle(30);
-    d.assert_clean();
-    let _ = std::fs::remove_dir_all(&dir);
 }
