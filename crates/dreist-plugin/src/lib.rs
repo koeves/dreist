@@ -325,6 +325,7 @@ impl Plugin for DreistPlugin {
         ]);
         self.bridge.sample_rate.store(sr.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let options = dreist_editor::options::render_options();
+        dreist_engine::gsa::configure(dreist_editor::options::slice_info_places(&dreist_editor::options::Options::load()));
         if let Ok(mut bp) = self.bridge.project_path.lock() {
             *bp = self.project_path();
         }

@@ -4374,10 +4374,62 @@ fn tools_menu_toggles_save_samples_with_presets() {
         ed.app.menu.take().unwrap().items
     };
     let items = open(&mut ed);
-    assert_eq!(items.last().map(String::as_str), Some("✓ Save samples with presets"));
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: items.len() - 1 });
+    let i = items.iter().position(|s| s.ends_with("Save samples with presets")).unwrap();
+    assert_eq!(items[i], "✓ Save samples with presets");
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
     assert!(!project::embed_samples());
-    assert_eq!(open(&mut ed).last().map(String::as_str), Some("Save samples with presets"));
+    assert_eq!(open(&mut ed)[i], "Save samples with presets");
+}
+
+#[test]
+fn tools_menu_toggles_keeping_slice_info_in_the_settings_folder() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let tb = ed.app.root.path_of("ToolButton").unwrap();
+    let open = |ed: &mut Editor| {
+        ed.handle(&UiEvent::Clicked { path: tb.clone(), name: "ToolButton".into(), id: 0, on: false });
+        ed.app.menu.take().unwrap().items
+    };
+    let items = open(&mut ed);
+    let i = items.iter().position(|s| s.ends_with("Keep slice info in the settings folder")).expect("menu item");
+    assert_eq!(items[i], "Keep slice info in the settings folder", "off by default");
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    assert!(ed.modals.options.bool(options::SLICE_INFO_OPTION, false));
+    assert_eq!(open(&mut ed)[i], "✓ Keep slice info in the settings folder");
+    let p = options::slice_info_places(&ed.modals.options);
+    assert!(p.keep && p.folder.as_ref().is_some_and(|f| f.ends_with("Slice Info")));
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    assert!(!ed.modals.options.bool(options::SLICE_INFO_OPTION, true));
+}
+
+/// With the option on, the slicer's Done saves to the settings folder and
+/// reads that copy back; the sample's folder stays as it was (#172).
+#[test]
+fn slice_info_stays_out_of_the_sample_folder_when_asked() {
+    let tmp = std::env::temp_dir().join(format!("dreist-slice-info-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (samples, store) = (tmp.join("Samples"), tmp.join("Slice Info"));
+    std::fs::create_dir_all(&samples).unwrap();
+    let f = samples.join("hits.wav");
+    let v: Vec<f32> = (0..44100).map(|i| if i % 11025 < 400 { 0.8 } else { 0.0 }).collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let places = dreist_engine::gsa::Places { folder: Some(store.clone()), keep: true };
+    let stored = places.stored(&f).unwrap();
+    dreist_engine::gsa::with_places(places.clone(), || {
+        let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+        assert!(ed.open_slicer(&f));
+        let ov = ed.app.root.path_of("SlicerOverlay").expect("slicer overlay");
+        let done = [ov.clone(), ed.app.ctrl(&ov).unwrap().path_of("DoneButton").expect("Done")].concat();
+        ed.handle(&UiEvent::Clicked { path: done, name: "DoneButton".into(), id: 0, on: false });
+        assert!(stored.is_file(), "saved in the settings folder");
+        assert_eq!(std::fs::read_dir(&samples).unwrap().count(), 1, "only the sample in its folder");
+        // Read back from there.
+        assert!(ed.open_slicer(&f));
+        assert_eq!(dreist_engine::gsa::SliceFile::load_for(&f), dreist_engine::gsa::SliceFile::load(&stored));
+    });
+    // Off again: saving goes next to the sample, the stored copy still reads.
+    let off = dreist_engine::gsa::Places { keep: false, ..places };
+    assert_eq!(off.find(&f), Some(stored.clone()));
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]

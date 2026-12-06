@@ -289,6 +289,9 @@ impl Editor {
     pub fn new(theme: &str, model: Model) -> Result<Editor, EditorError> {
         // Unit tests restore no user's layout.
         let o = if cfg!(test) { options::Options::default() } else { options::Options::load() };
+        if !cfg!(test) {
+            dreist_engine::gsa::configure(options::slice_info_places(&o));
+        }
         Self::with_layout(theme, model, &o)
     }
 
