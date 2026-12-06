@@ -117,6 +117,40 @@ fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     (dir, files)
 }
 
+/// Dreist #186: dragging a Layer Mixer pan knob turns the knob (each
+/// frame checked), and the knob shows the layer's stored pan.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn layer_mixer_pan_knob_follows_the_drag() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("Layer Mixer tab");
+    d.s.ed.model.editor_tab = 3;
+    d.s.ed.sync();
+    d.frame();
+    let mut knobs = Vec::new();
+    fn named(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        if c.name == "PanKnob" && c.visible {
+            out.push(path.clone());
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            path.push(i);
+            named(k, path, out);
+            path.pop();
+        }
+    }
+    named(&d.app().root, &mut Vec::new(), &mut knobs);
+    let knob = knobs.into_iter().find(|p| d.app().shown(p)).expect("a layer pan knob");
+    let (x, y) = d.centre(&knob);
+    d.step("drag the first layer's pan knob up");
+    d.drag((x, y), (x, y - 40.0), 6);
+    let v = d.app().ctrl(&knob).map(|c| c.value).unwrap_or(0.5);
+    assert!(v > 0.55, "the knob turned: {v}");
+    let (e, pad) = (d.s.ed.model.engine, d.s.ed.model.pad[d.s.ed.model.engine]);
+    let stored = d.s.ed.model.layer_node(e, pad, 0).and_then(|n| n.f32("LayerPan")).unwrap_or(0.5);
+    assert!((stored - v).abs() < 1e-3, "the knob shows the stored pan: {v} vs {stored}");
+    d.assert_clean();
+}
+
 /// Points spread over the control at `path` (`cols` x `rows`, inside it).
 fn lattice(d: &mut Driver<Hosted>, path: &[usize], cols: usize, rows: usize) -> Vec<(f32, f32)> {
     let r = d.app().abs_rect(path);
