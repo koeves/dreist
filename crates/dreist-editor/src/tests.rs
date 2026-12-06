@@ -2602,6 +2602,38 @@ fn browser_search_box_menu_and_advanced_search() {
     }
 }
 
+/// Dreist #165 ([re:34a990] [re:3cdd80]): the slicer shows the preview
+/// voice's position while it plays the slicer's file, from the slicer's
+/// own preview or the browser's preview of the same file, and nothing for
+/// another sample.
+#[test]
+fn slicer_shows_the_preview_position() {
+    use dreist_gui::app::MouseKind;
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = preview_files("slice-play");
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    let file = dir.join("a.wav");
+    let browser_preview = |ed: &mut Editor| {
+        ed.take_commands().into_iter().find_map(|c| match c {
+            Command::Preview(Some(d)) => Some(std::sync::Arc::as_ptr(&d) as usize),
+            _ => None,
+        })
+    };
+    ed.browser.as_mut().unwrap().preview_mode = true;
+    ed.handle(&UiEvent::Mouse { path: list.clone(), overload: "BrowserFileList".into(), kind: MouseKind::Down, x: 5.0, y: 2.0 });
+    let ptr = browser_preview(&mut ed).expect("a.wav previews");
+    assert!(ed.slicer.start(&ed.model, &file));
+    ed.slicer.sync(&mut ed.app);
+    let _ = ed.render_frame(1.0);
+    ed.set_preview_position(Some((ptr, 120)));
+    assert_eq!(ed.slicer.play, Some(120), "the browser's preview of the slicer's file");
+    ed.set_preview_position(Some((ptr + 64, 130)));
+    assert_eq!(ed.slicer.play, None, "another sample");
+    ed.set_preview_position(None);
+    assert_eq!(ed.slicer.play, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A graph stroke (press, drags across steps, release) is one undo
 /// step, and undoing it restores every step.
 #[test]

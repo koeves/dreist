@@ -362,6 +362,10 @@ pub struct Browser {
     pub preview_output: usize,
     /// Decodes previews off the editor thread and keeps the recent ones.
     previews: dreist_engine::preview::PreviewLoader,
+    /// The audio last sent to the preview voice (its address) and its
+    /// file; the file of a preview still decoding.
+    pub(crate) previewed: Option<(usize, PathBuf)>,
+    preview_pending: Option<PathBuf>,
     /// "Pads track browser location" (option `PadsTrackBrowser`).
     pub pads_track: bool,
     /// Search box menu and the advanced search pane.
@@ -1052,6 +1056,8 @@ impl Browser {
             pending_open: None,
             loading: None,
             previews: Default::default(),
+            previewed: None,
+            preview_pending: None,
             collapse: None,
             scroll: 0,
             hscroll: Default::default(),
@@ -1794,14 +1800,19 @@ impl Browser {
     /// Preview an audio file ([re:8e7ba7]): at once when it is cached or
     /// decodes quickly, else from [`Browser::poll_preview`] once decoded.
     fn preview(&mut self, path: &Path, out: &mut Vec<Command>) {
-        if let Some(d) = self.previews.request(path, PREVIEW_WAIT) {
-            out.push(Command::Preview(Some(d)));
+        match self.previews.request(path, PREVIEW_WAIT) {
+            Some(d) => {
+                self.previewed = Some((std::sync::Arc::as_ptr(&d) as usize, path.to_path_buf()));
+                out.push(Command::Preview(Some(d)));
+            }
+            None => self.preview_pending = Some(path.to_path_buf()),
         }
     }
 
     /// A preview whose file finished decoding (called every frame).
     pub fn poll_preview(&mut self, out: &mut Vec<Command>) {
         if let Some(d) = self.previews.take_ready() {
+            self.previewed = self.preview_pending.take().map(|p| (std::sync::Arc::as_ptr(&d) as usize, p));
             out.push(Command::Preview(Some(d)));
         }
     }
