@@ -602,3 +602,58 @@ fn browser_view_survives_a_new_window() {
     e.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Dreist #187 ([re:a5d400]): a stereo sample shows as two lanes, left over
+/// right, in the slicer and in the layer display; the middle of the
+/// waveform, where the lanes meet, stays background for a file whose left
+/// channel stays above zero and whose right channel stays below it.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn stereo_samples_show_two_lanes() {
+    let dir = std::env::temp_dir().join(format!("dreist-uiregress-stereo-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("lr.wav");
+    let left: Vec<f32> = (0..44100).map(|i| (i % 2) as f32 * 0.5).collect();
+    let right: Vec<f32> = left.iter().map(|x| -x).collect();
+    dreist_engine::write_wav(&file, 44100, &left, &right).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    let settle = |d: &mut Driver<Hosted>| {
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(600) {
+            for ev in d.app().animate() {
+                d.s.ed.handle(&ev);
+            }
+            d.frame();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let lanes = |d: &mut Driver<Hosted>, overload: &str| {
+        let wave = find(d, overload).unwrap_or_else(|| panic!("{overload}"));
+        let r = d.app().abs_rect(&wave);
+        let pm = d.s.ed.render_frame(1.0).clone();
+        let top = r.y as f32 + crate::timeline::WAVE_TOP;
+        let wh = r.h as f32 - crate::timeline::WAVE_TOP;
+        let lane = (wh as i32 / 2) as f32;
+        let x = (r.x + r.w / 3) as u32;
+        let px = |y: f32| pm.pixel(x, y as u32).unwrap();
+        // The left channel's wave in the top lane, the right channel's in
+        // the bottom lane, in the same colour; none just either side of
+        // the seam.
+        let wave = px(top + lane * 0.4);
+        assert_eq!(px(top + lane * 1.6), wave, "{overload}: right channel in the bottom lane");
+        assert_ne!(px(top + lane - 3.0), wave, "{overload}: nothing just above where the lanes meet");
+        assert_ne!(px(top + lane + 3.0), wave, "{overload}: nothing just below where the lanes meet");
+    };
+    let pad = d.app().root.path_of("PadsMatrix").map(|m| [m, vec![0]].concat()).expect("pads");
+    let (x, y) = d.centre(&pad);
+    d.step("drop a stereo sample on a pad");
+    d.drop_files(x, y, vec![file.clone()]);
+    settle(&mut d);
+    lanes(&mut d, "LayerWaveDisplay");
+    d.step("open the slicer on the stereo sample");
+    assert!(d.s.ed.open_slicer(&file), "slicer opens");
+    settle(&mut d);
+    lanes(&mut d, "SliceWaveEditor");
+    let _ = std::fs::remove_dir_all(&dir);
+    d.assert_clean();
+}

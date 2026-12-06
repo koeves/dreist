@@ -2634,6 +2634,59 @@ fn slicer_shows_the_preview_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #187 ([re:a5d400]): the slicer draws a stereo file as two lanes,
+/// left over right, so the middle of the waveform (where the lanes meet)
+/// stays background for a file whose left channel stays above zero and
+/// whose right channel stays below it.
+#[test]
+fn slicer_draws_stereo_files_in_two_lanes() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let dir = std::env::temp_dir().join(format!("dreist-stereo-lanes-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join("lr.wav");
+    // Left swings between 0 and +0.5, right between 0 and -0.5.
+    let left: Vec<f32> = (0..44100).map(|i| (i % 2) as f32 * 0.5).collect();
+    let right: Vec<f32> = left.iter().map(|x| -x).collect();
+    dreist_engine::write_wav(&file, 44100, &left, &right).unwrap();
+    assert!(ed.slicer.start(&ed.model, &file));
+    ed.slicer.sync(&mut ed.app);
+    // The panel as it stands once it has slid in.
+    let panel = ed.app.root.path_of("SlicePanel").expect("slice panel");
+    let pr = ed.app.ctrl(&panel).unwrap().rect;
+    ed.app.ctrl_mut(&panel).unwrap().set_rect(dreist_gui::Rect::new(pr.x, 0, pr.w, pr.h));
+    fn by_overload(c: &Ctrl, o: &str, path: &mut Vec<usize>) -> bool {
+        if c.overload == o {
+            return true;
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            path.push(i);
+            if by_overload(k, o, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut wave = Vec::new();
+    assert!(by_overload(&ed.app.root, "SliceWaveEditor", &mut wave), "slice wave editor");
+    let r = ed.app.abs_rect(&wave);
+    let pm = ed.render_frame(1.0).clone();
+    let top = r.y as f32 + crate::timeline::WAVE_TOP;
+    let wh = r.h as f32 - crate::timeline::WAVE_TOP;
+    let lane = (wh as i32 / 2) as f32;
+    let px = |x: i32, y: f32| pm.pixel(x as u32, y as u32).unwrap();
+    let x = r.x + r.w / 3;
+    let background = px(x, top + wh - 2.0);
+
+    // Left lane: +0.5 fills from its centre up; the lanes' seam is empty.
+    assert_ne!(px(x, top + lane * 0.4), background, "left channel in the top lane");
+    assert_eq!(px(x, top + lane), background, "nothing where the lanes meet");
+    // Right lane: -0.5 fills from its centre down.
+    assert_ne!(px(x, top + lane * 1.6), background, "right channel in the bottom lane");
+    assert_eq!(px(x, top + lane * 1.4), background, "nothing above the right lane's centre");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A graph stroke (press, drags across steps, release) is one undo
 /// step, and undoing it restores every step.
 #[test]
