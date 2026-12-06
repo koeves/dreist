@@ -278,10 +278,27 @@ const HISTORY_KEPT: usize = 100;
 /// a busy test machine still decodes within the press.
 const PREVIEW_WAIT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 250 } else { 8 });
 
+/// The browser's place and toggles ([`Browser::view_state`]): a plugin
+/// window closed and opened again shows the same folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowserView {
+    dir: Option<PathBuf>,
+    history: Vec<PathBuf>,
+    future: Vec<PathBuf>,
+    selected: Option<usize>,
+    scroll: usize,
+    auto_load: bool,
+    slice_mode: bool,
+    preview_mode: bool,
+    preview_volume: f32,
+    preview_output: usize,
+    folded: Vec<&'static str>,
+}
+
 pub struct Browser {
     page: Vec<usize>,
     sources: Vec<Source>,
-    dir: Option<PathBuf>,
+    pub(crate) dir: Option<PathBuf>,
     pub(crate) entries: Vec<Entry>,
     /// The listing before the View filter.
     all: Vec<Entry>,
@@ -317,11 +334,11 @@ pub struct Browser {
     future: Vec<PathBuf>,
     pub(crate) auto_load: bool,
     /// `SliceModeButton`: audio files open the slicer instead of loading.
-    slice_mode: bool,
+    pub(crate) slice_mode: bool,
     /// Audio file the slicer should open (taken by the editor).
     pub slice_request: Option<PathBuf>,
     /// `PreviewButton`: audio files preview when clicked.
-    preview_mode: bool,
+    pub(crate) preview_mode: bool,
     preview_volume: f32,
     /// The listing is search results for these terms.
     search: Option<String>,
@@ -722,6 +739,14 @@ enum SourceAction {
 
 pub const SOURCE_RENAME_EDIT: &str = "SourceNameEdit";
 
+/// Options the browser keeps for every instance ([re:291f90]
+/// [re:26dff0]): the folder shown last and the Preview, Auto load and Slice
+/// buttons.
+const LAST_PATH: &str = "BrowserLastPath";
+const OPT_PREVIEW: &str = "AllocatorPlayPreview";
+const OPT_AUTO_LOAD: &str = "AllocatorPreviewInPlace";
+const OPT_SLICE: &str = "AllocatorAutoSlice";
+
 /// The content packs: `DREIST_CONTENT`, else `Content` in the documents
 /// folder.
 pub fn content_dir() -> PathBuf {
@@ -1008,7 +1033,11 @@ impl Browser {
                 c.set_attr("optRepaintWhole", "true".into());
             }
         });
-        let start = subdirs(&content_dir()).into_iter().next();
+        // [re:291f90] / [re:297300]: the browser opens where it was last,
+        // in any instance; else on the first content pack.
+        let opts = crate::options::Options::load();
+        let last = Some(PathBuf::from(opts.string(LAST_PATH, ""))).filter(|p| !p.as_os_str().is_empty() && p.is_dir());
+        let start = last.or_else(|| subdirs(&content_dir()).into_iter().next());
         let mut b = Browser {
             page: page.to_vec(),
             sources: Vec::new(),
@@ -1032,10 +1061,10 @@ impl Browser {
             source_view_h: Default::default(),
             history: Vec::new(),
             future: Vec::new(),
-            auto_load: false,
-            slice_mode: false,
+            auto_load: opts.bool(OPT_AUTO_LOAD, false),
+            slice_mode: opts.bool(OPT_SLICE, false),
             slice_request: None,
-            preview_mode: false,
+            preview_mode: opts.bool(OPT_PREVIEW, false),
             preview_volume: 0.793_700_5,
             search: None,
             searches: Vec::new(),
@@ -1066,6 +1095,39 @@ impl Browser {
         Ok(b)
     }
 
+    /// What the browser shows, for the next window of this plugin instance.
+    pub fn view_state(&self) -> BrowserView {
+        let mut folded: Vec<&'static str> = self.folded.iter().copied().collect();
+        folded.sort_unstable();
+        BrowserView {
+            dir: self.dir.clone(),
+            history: self.history.clone(),
+            future: self.future.clone(),
+            selected: self.selected,
+            scroll: self.scroll,
+            auto_load: self.auto_load,
+            slice_mode: self.slice_mode,
+            preview_mode: self.preview_mode,
+            preview_volume: self.preview_volume,
+            preview_output: self.preview_output,
+            folded,
+        }
+    }
+
+    /// Show what [`Browser::view_state`] kept.
+    pub fn restore_view(&mut self, v: &BrowserView) {
+        (self.auto_load, self.slice_mode, self.preview_mode) = (v.auto_load, v.slice_mode, v.preview_mode);
+        (self.preview_volume, self.preview_output) = (v.preview_volume, v.preview_output);
+        self.folded = v.folded.iter().copied().collect();
+        self.sources = sources(&self.favourites, &self.searches, &self.shortlists, &self.folded);
+        if let Some(d) = &v.dir {
+            self.go(d.clone(), false);
+        }
+        (self.history, self.future) = (v.history.clone(), v.future.clone());
+        self.selected = v.selected.filter(|&i| i < self.entries.len());
+        self.scroll = v.scroll.min(self.entries.len().saturating_sub(1));
+    }
+
     /// Pads track browser: show `dir` unless it is already shown.
     pub fn follow(&mut self, dir: PathBuf) {
         if self.dir.as_ref() != Some(&dir) {
@@ -1086,6 +1148,16 @@ impl Browser {
     /// Show a folder (pad menu "Open parent folder in browser").
     pub fn browse(&mut self, dir: PathBuf) {
         self.go(dir, true);
+    }
+
+    /// The Preview, Auto load and Slice buttons, for every later browser
+    /// ([re:26dff0]).
+    fn save_toggles(&self) {
+        let mut o = crate::options::Options::load();
+        o.set(OPT_PREVIEW, self.preview_mode);
+        o.set(OPT_AUTO_LOAD, self.auto_load);
+        o.set(OPT_SLICE, self.slice_mode);
+        o.save();
     }
 
     fn go(&mut self, dir: PathBuf, record: bool) {
@@ -1125,6 +1197,13 @@ impl Browser {
         // A favourite file: open its folder with it selected.
         let (dir, select) = if dir.is_file() { (dir.parent().map(Path::to_path_buf).unwrap_or(dir.clone()), Some(dir)) } else { (dir, None) };
         self.set_entries(list(&dir));
+        if dir.is_dir() {
+            let mut o = crate::options::Options::load();
+            if o.string(LAST_PATH, "") != dir.to_string_lossy() {
+                o.set(LAST_PATH, dir.to_string_lossy());
+                o.save();
+            }
+        }
         self.dir = Some(dir);
         self.search = None;
         self.selected = select.and_then(|s| self.entries.iter().position(|e| e.path == s));
@@ -2194,6 +2273,7 @@ impl Browser {
                 }
                 "PreviewButton" => {
                     self.preview_mode = !self.preview_mode;
+                    self.save_toggles();
                     true
                 }
                 "StopButton" => {
@@ -2203,10 +2283,12 @@ impl Browser {
                 }
                 "AutoAllocateButton" => {
                     self.auto_load = !self.auto_load;
+                    self.save_toggles();
                     true
                 }
                 "SliceModeButton" => {
                     self.slice_mode = !self.slice_mode;
+                    self.save_toggles();
                     true
                 }
                 _ => false,

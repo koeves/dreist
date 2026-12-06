@@ -72,6 +72,9 @@ pub struct Bridge {
     /// Running as the standalone app (late blocks are dropouts there; a
     /// host may call irregularly).
     pub standalone: std::sync::atomic::AtomicBool,
+    /// What the last editor window showed beyond the document (tabs,
+    /// selections, the browser's folder and toggles), for the next one.
+    pub view: Mutex<Option<dreist_editor::ViewState>>,
 }
 
 /// A lock that survives a panic elsewhere (the data is plain state).
@@ -362,6 +365,9 @@ impl Editor for DreistEditor {
         let gui = match DreistGui::new(&self.theme, model) {
             Ok(mut g) => {
                 g.project_path = project_path;
+                if let Some(v) = lock(&self.bridge.view).as_ref() {
+                    g.restore_view(v);
+                }
                 g.menu_bar = cfg!(feature = "standalone");
                 #[cfg(feature = "standalone")]
                 {
@@ -488,6 +494,7 @@ impl Editor for DreistEditor {
                 // The last call: the final document, then the headless
                 // sync takes over.
                 sync_session(&bridge, &params, ed, true);
+                *lock(&bridge.view) = Some(ed.view_state());
                 bridge.editor_open.store(false, std::sync::atomic::Ordering::Release);
                 return;
             }
