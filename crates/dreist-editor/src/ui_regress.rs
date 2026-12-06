@@ -272,6 +272,49 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
 /// Window size (`None`: the editor's own), display scale, UI scale.
 type Config = (Option<(i32, i32)>, f32, i32);
 
+/// Dreist #187: a stereo file in the slice view (two lanes) zoomed in
+/// and out and played through, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_stereo_lanes_repaint() {
+    let (dir, _) = samples("stereo-lanes");
+    let f = dir.join("left only.wav");
+    let left: Vec<f32> = (0..22050).map(|i| (i as f32 * 0.05).sin() * 0.9).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &vec![0.0; 22050]).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer on a stereo file");
+    assert!(d.s.ed.open_slicer(&f));
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(600) {
+        for ev in d.app().animate() {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+    for (name, times) in [("ZoomInButton", 3), ("ZoomOutButton", 4)] {
+        let Some(rel) = d.app().ctrl(&ov).and_then(|c| c.path_of(name)) else { continue };
+        let b = [ov.clone(), rel].concat();
+        for _ in 0..times {
+            d.step(format!("click {name}"));
+            d.click(&b);
+        }
+    }
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.previewed = Some((0x1000, f.clone()));
+    }
+    for k in 0..12u32 {
+        d.step(format!("play position {}", k * 2000));
+        d.s.ed.set_preview_position(Some((0x1000, k * 2000)));
+        d.frame();
+    }
+    d.s.ed.set_preview_position(None);
+    d.frame();
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn run_configs(name: &str, configs: &[Config]) {
     for (k, &(size, scale, ui)) in configs.iter().enumerate() {
         let (dir, files) = samples(&format!("{name}-{k}"));
