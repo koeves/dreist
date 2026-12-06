@@ -602,3 +602,26 @@ fn browser_view_survives_a_new_window() {
     e.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Dreist #186: a drag on a layer strip's Pan knob turns the knob and it
+/// stays where the drag left it (it shows the layer's stored `LayerPan`).
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn layer_mixer_pan_knob_turns() {
+    let Some(mut d) = driver(1.0) else { return };
+    let strip = open_tab_with(&mut d, "MixerStrip").expect("mixer");
+    let channel = d.app().ctrl(&strip).and_then(|c| c.attr("channel")).map(str::to_string);
+    assert!(channel.as_deref().is_some_and(|c| c.starts_with("Layer")), "the layer mixer opens first: {channel:?}");
+    let rel = d.app().ctrl(&strip).and_then(|c| c.path_of("PanKnob")).expect("pan knob");
+    let knob = [strip, rel].concat();
+    let value = |d: &mut Driver<Hosted>| d.app().ctrl(&knob).map_or(f32::NAN, |c| c.value);
+    let before = value(&mut d);
+    let (x, y) = d.centre(&knob);
+    d.step("drag the layer pan knob up");
+    d.drag((x, y), (x, y - 40.0), 8);
+    d.step("a frame after the drag");
+    d.frame();
+    let after = value(&mut d);
+    assert!((after - before).abs() > 0.05, "pan knob {before} -> {after}");
+    d.assert_clean();
+}

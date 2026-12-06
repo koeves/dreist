@@ -1636,6 +1636,32 @@ fn automation_reaches_the_document() {
     assert!(ed.history.undo.is_empty());
 }
 
+/// Dreist #186: the layer mixer's Pan knob shows the layer's stored pan
+/// (`LayerPan`), as the gain slider shows `LayerGain`.
+#[test]
+fn layer_mixer_pan_knob_follows_the_layer_pan() {
+    use dreist_engine::binding::{Message, id};
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let e = ed.model.engine;
+    let pad = ed.model.pad[e] as i32;
+    let pan = dreist_formats::LayerParam::Pan as i32 as f32;
+    ed.automation(&[Message::new(id::SET_LAYER_PARAMETER, &[e as i32, pad, 1], &[pan, 0.2, 0.0])]);
+    ed.model.editor_tab = 3;
+    ed.sync();
+    fn find(c: &Ctrl, f: &dyn Fn(&Ctrl) -> bool) -> Option<Ctrl> {
+        if f(c) {
+            return Some(c.clone());
+        }
+        c.children.iter().find_map(|k| find(k, f))
+    }
+    let knob = |ed: &Editor, ch: &str| {
+        let strip = find(&ed.app.root, &|c| c.overload == "MixerStrip" && c.attr("channel") == Some(ch)).expect("layer strip");
+        find(&strip, &|c| c.name == "PanKnob").expect("pan knob").value
+    };
+    assert!((knob(&ed, "Layer(1)") - 0.2).abs() < 1e-6);
+    assert!((knob(&ed, "Layer(0)") - 0.5).abs() < 1e-6);
+}
+
 /// Dreist #173 ([re:29be50] [re:271b80]): with Slice on, a press on an
 /// audio file opens the slicer on it and, with Preview on, also plays it;
 /// a press on another file switches the open slicer to it. Auto load with
