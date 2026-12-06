@@ -420,7 +420,10 @@ impl Mixer {
                 _ => dreist_formats::params::UNITY_GAIN,
             };
             let gain = attr_f32(node, gain_key, gain_default);
-            let pan = attr_f32(node, "Pan", 0.5);
+            let pan = match ch {
+                Channel::Layer(_) => attr_f32(node, LayerParam::Pan.name(), 0.5),
+                _ => attr_f32(node, "Pan", 0.5),
+            };
             let pitch = match ch {
                 Channel::Layer(_) => attr_f32(node, LayerParam::CoarseTune.name(), 0.5),
                 _ => attr_f32(node, "Pitch", 0.5),
