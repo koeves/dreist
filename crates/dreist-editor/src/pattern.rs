@@ -1534,7 +1534,11 @@ impl PatternPanel {
                 // (other rows, outside the grid), so the vertical drag
                 // reaches the whole range (#199, [re:8e5320]).
                 let brushing = (*kind == MouseKind::Drag && self.erase.is_none() && self.band.is_none() && self.sel_drag.is_none()).then_some(self.brush).flatten();
-                let Some((track, step)) = brushing.map(|b| (b.track, lay.step_at(*x))).or_else(|| lay.hit(*x, *y)) else {
+                // A selection drag likewise keeps its steps outside the grid:
+                // a value drag goes on changing them, a move keeps its last
+                // target, and the release ends the drag.
+                let held = matches!(kind, MouseKind::Drag | MouseKind::Up).then(|| self.sel_drag.as_ref().map(|d| if d.moving == Some(true) { d.to } else { d.from })).flatten();
+                let Some((track, step)) = brushing.map(|b| (b.track, lay.step_at(*x))).or_else(|| lay.hit(*x, *y)).or(held) else {
                     if *kind == MouseKind::Up {
                         self.brush = None;
                         self.band = None;

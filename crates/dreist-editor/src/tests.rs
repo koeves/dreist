@@ -4290,6 +4290,53 @@ fn step_drags_reach_the_whole_range() {
     assert_eq!(on, [(t, s)]);
 }
 
+/// Dreist #199: dragging the value of selected steps goes on past the
+/// grid's edge, so it also reaches the whole range, and a release outside
+/// the grid ends the drag.
+#[test]
+fn selected_step_drags_reach_the_whole_range() {
+    use dreist_engine::pattern::lane;
+    use dreist_gui::app::MouseKind;
+    let Some(mut ed) = blank_editor() else { return };
+    let grid = ed.app.root.path_of("PatternGrid").unwrap();
+    let lay = ed.pattern.as_ref().unwrap().layout(&ed.app, &ed.model).unwrap();
+    let e = ed.model.engine;
+    let cur = ed.model.current_pattern(e);
+    ed.model.pattern_view[e].drag_lane = lane::VELOCITY;
+    // The bottom row: a drag down leaves the grid at once.
+    let row = lay.tracks - 1;
+    let t = lay.first_track + row;
+    let at = |s: usize| (lay.step_x(s) + 2.0, lay.row_y(row) + lay.row_h / 2.0);
+    let mouse = |ed: &mut Editor, kind: MouseKind, (x, y): (f32, f32)| ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y });
+    for s in [3, 5] {
+        mouse(&mut ed, MouseKind::Down, at(s));
+        mouse(&mut ed, MouseKind::Up, at(s));
+    }
+    ed.app.mods.shift = true;
+    mouse(&mut ed, MouseKind::Down, at(2));
+    mouse(&mut ed, MouseKind::Drag, at(6));
+    mouse(&mut ed, MouseKind::Up, at(6));
+    ed.app.mods.shift = false;
+    let values = |ed: &Editor| [3, 5].map(|s| ed.model.pattern(e, cur).tracks[t].steps[s].lanes[lane::VELOCITY]);
+    let (x, y) = at(3);
+    for (dy, want) in [(400.0f32, 0.0f32), (-400.0, 1.0)] {
+        mouse(&mut ed, MouseKind::Down, (x, y));
+        // A few pixels up or down in the row: a value drag, not a move.
+        mouse(&mut ed, MouseKind::Drag, (x, y + dy.signum() * 4.0));
+        for k in 1..=40 {
+            mouse(&mut ed, MouseKind::Drag, (x, y + dy * k as f32 / 40.0));
+        }
+        mouse(&mut ed, MouseKind::Up, (x, y + dy));
+        for v in values(&ed) {
+            assert!((v - want).abs() < 1e-4, "dragging the selection {dy} px gives {v} (want {want})");
+        }
+    }
+    // Both steps are still where they were (no move).
+    let pat = ed.model.pattern(e, cur);
+    let on: Vec<(usize, usize)> = (0..pat.tracks.len()).flat_map(|t| (0..pat.steps as usize).map(move |s| (t, s))).filter(|&(t, s)| pat.tracks[t].steps[s].on).collect();
+    assert_eq!(on, [(t, 3), (t, 5)]);
+}
+
 #[test]
 fn selection_drags_move_and_alt_copies() {
     use dreist_gui::app::MouseKind;
