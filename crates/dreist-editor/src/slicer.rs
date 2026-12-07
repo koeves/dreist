@@ -311,11 +311,12 @@ impl Slicer {
         // Another file while open ([re:34bd50]): Cancel still goes back to
         // the document from before the slicer opened, and the panel's
         // preview button goes off.
+        // An extraction from the file before stays one Cancel undoes.
         if !self.open || self.snapshot.is_none() {
             self.snapshot = Some(model.doc.clone());
+            self.extracted = false;
         }
         self.previewing = false;
-        self.extracted = false;
         self.open = true;
         self.undo.clear();
         self.redo.clear();

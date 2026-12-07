@@ -408,6 +408,62 @@ fn slicer_follows_browser_presses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #173: an extraction, then another file pressed in the browser
+/// while the slicer is open, then Cancel: the document goes back to how it
+/// was before the slicer opened (each frame checked).
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_cancel_after_switching_files_undoes_extractions() {
+    use dreist_gui::app::MouseButton;
+    let (dir, _files) = samples("slice-cancel");
+    let Some(mut d) = driver(1.0) else { return };
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
+    let rel = d.app().ctrl(&page).and_then(|c| c.path_of("SliceModeButton")).expect("Slice");
+    d.step("click SliceModeButton");
+    d.click(&[page.clone(), rel].concat());
+    let before = d.s.ed.model.doc.clone();
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    // Real-time panel slides, each frame checked.
+    let slide = |d: &mut Driver<Hosted>| {
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(600) {
+            for ev in d.app().animate() {
+                d.s.ed.handle(&ev);
+            }
+            d.frame();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let press = |d: &mut Driver<Hosted>, row: usize| {
+        d.step(format!("press browser row {row}"));
+        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
+        slide(d);
+        assert!(d.s.ed.slicer.open, "the slicer is open after row {row}");
+    };
+    let button = |d: &mut Driver<Hosted>, name: &str| {
+        let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+        let rel = d.app().ctrl(&ov).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"));
+        d.step(format!("click {name}"));
+        d.click(&[ov, rel].concat());
+        slide(d);
+    };
+    press(&mut d, 1);
+    button(&mut d, "BothButton");
+    assert!(d.s.ed.model.doc != before, "the extraction changed the document");
+    press(&mut d, 3);
+    button(&mut d, "CancelButton");
+    assert!(!d.s.ed.slicer.open, "Cancel closes the slicer");
+    assert!(d.s.ed.model.doc == before, "Cancel undoes the extraction made before the switch");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn everyday_work_at_the_default_size() {
