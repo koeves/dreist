@@ -222,6 +222,78 @@ fn layer_mixer_pan_knob_follows_the_drag() {
     d.assert_clean();
 }
 
+/// Dreist #199: dragging a step down past its row and out of the grid
+/// takes its velocity (and the pan lane) all the way to 0 and back up to
+/// full, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn step_drags_reach_the_whole_range() {
+    use dreist_engine::pattern::lane;
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
+    let r = d.app().abs_rect(&grid);
+    let (t, s) = (lay.first_track + 1, lay.first_step + 4);
+    let (x, y) = (r.x as f32 + lay.step_x(s) + 3.0, r.y as f32 + lay.row_y(1) + lay.row_h / 2.0);
+    let e = d.s.ed.model.engine;
+    let cur = d.s.ed.model.current_pattern(e);
+    for (l, name) in [(lane::VELOCITY, "velocity"), (dreist_formats::params::step_lane_index("Pan").expect("the pan lane"), "pan")] {
+        d.s.ed.model.pattern_view[e].drag_lane = l;
+        for (dy, want) in [(250.0f32, 0.0f32), (-250.0, 1.0)] {
+            d.step(format!("drag the {name} of a step {dy} px"));
+            d.drag((x, y), (x, y + dy), 25);
+            let v = d.s.ed.model.pattern(e, cur).tracks[t].steps[s].lanes[l];
+            assert!((v - want).abs() < 1e-4, "{name}: dragging {dy} px gives {v} (want {want})");
+        }
+    }
+    d.assert_clean();
+}
+
+/// Dreist #199: dragging the velocity of two selected steps down out of
+/// the grid takes both to 0 and back up to full, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn selected_step_drags_reach_the_whole_range() {
+    use dreist_engine::pattern::lane;
+    use dreist_gui::app::MouseButton;
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
+    let r = d.app().abs_rect(&grid);
+    let row = lay.tracks - 1;
+    let t = lay.first_track + row;
+    let at = |s: usize| (r.x as f32 + lay.step_x(lay.first_step + s) + 3.0, r.y as f32 + lay.row_y(row) + lay.row_h / 2.0);
+    let e = d.s.ed.model.engine;
+    let cur = d.s.ed.model.current_pattern(e);
+    d.s.ed.model.pattern_view[e].drag_lane = lane::VELOCITY;
+    for s in [3, 5] {
+        d.step(format!("set step {s}"));
+        let (x, y) = at(s);
+        d.click_at(x, y, MouseButton::Left);
+    }
+    d.step("select both with a Shift band");
+    d.app().mods.shift = true;
+    d.drag(at(2), at(6), 6);
+    d.app().mods.shift = false;
+    let (x, y) = at(3);
+    for (dy, want) in [(300.0f32, 0.0f32), (-300.0, 1.0)] {
+        d.step(format!("drag the selection {dy} px"));
+        // A few pixels within the row first: a value drag, not a move.
+        d.move_to(x, y);
+        d.press(MouseButton::Left);
+        d.move_to(x, y + dy.signum() * 4.0);
+        for k in 1..=30 {
+            d.move_to(x, y + dy * k as f32 / 30.0);
+        }
+        d.release(MouseButton::Left);
+        for s in [3, 5] {
+            let v = d.s.ed.model.pattern(e, cur).tracks[t].steps[lay.first_step + s].lanes[lane::VELOCITY];
+            assert!((v - want).abs() < 1e-4, "step {s}: dragging {dy} px gives {v} (want {want})");
+        }
+    }
+    d.assert_clean();
+}
+
 /// Points spread over the control at `path` (`cols` x `rows`, inside it).
 fn lattice(d: &mut Driver<Hosted>, path: &[usize], cols: usize, rows: usize) -> Vec<(f32, f32)> {
     let r = d.app().abs_rect(path);

@@ -680,6 +680,12 @@ impl GridLayout {
         RectF::new(self.step_x(step), self.row_y(row), self.step_w, self.row_h)
     }
 
+    /// The step column at `x`, clamped to the visible steps.
+    pub fn step_at(&self, x: f32) -> usize {
+        let r = self.step_range();
+        (self.first_step + (x.max(0.0) / self.step_w.max(1.0)) as usize).clamp(r.start, r.end.saturating_sub(1).max(r.start))
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Option<(usize, usize)> {
         if x < 0.0 || y < 0.0 {
             return None;
@@ -1524,7 +1530,15 @@ impl PatternPanel {
                     return self.graph_edit(app, model, path, *kind, *x, *y - gy, gh, t, l, &lay, out);
                 }
                 let pat = model.pattern(e, cur as usize);
-                let Some((track, step)) = lay.hit(*x, *y) else {
+                // A brush drag keeps its track wherever the pointer goes
+                // (other rows, outside the grid), so the vertical drag
+                // reaches the whole range (#199, [re:8e5320]).
+                let brushing = (*kind == MouseKind::Drag && self.erase.is_none() && self.band.is_none() && self.sel_drag.is_none()).then_some(self.brush).flatten();
+                // A selection drag likewise keeps its steps outside the grid:
+                // a value drag goes on changing them, a move keeps its last
+                // target, and the release ends the drag.
+                let held = matches!(kind, MouseKind::Drag | MouseKind::Up).then(|| self.sel_drag.as_ref().map(|d| if d.moving == Some(true) { d.to } else { d.from })).flatten();
+                let Some((track, step)) = brushing.map(|b| (b.track, lay.step_at(*x))).or_else(|| lay.hit(*x, *y)).or(held) else {
                     if *kind == MouseKind::Up {
                         self.brush = None;
                         self.band = None;
