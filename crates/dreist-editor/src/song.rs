@@ -1139,11 +1139,12 @@ impl SongPanel {
         moved
     }
 
-    /// Parts being recorded show only while the recorder records
-    /// ([re:396100]: an entry draws only in state 2); patterns started
+    /// Parts being recorded show only while the recorder is armed or
+    /// records ([re:b2bd82]: the track body draws its open part only behind
+    /// the flag the tick sets to "record state not idle"); patterns started
     /// otherwise (scenes, pads) are only tracked for retro record.
     fn recording_shown(&self) -> bool {
-        self.rec_state == 2 && self.recording.iter().any(Option::is_some)
+        self.rec_state != 0 && self.recording.iter().any(Option::is_some)
     }
 
     /// Body-local x of the playback position line, or `None` when parts
@@ -1253,18 +1254,13 @@ impl SongPanel {
                 }
             }
         }
-        // Parts being recorded (colRecording) and retro parts (colRetro).
+        // Parts being recorded (colRecording), while the recorder is armed
+        // or records. The retro buffer is never drawn ([re:b2bd82]: its
+        // draw flag is never set); it only waits for a Grab.
         let rec_col = s.colour(PART_STYLE, "colRecording", pink);
-        let retro_col = s.colour(PART_STYLE, "colRetro", pink);
         let grow = |p: &SongPart| model.song_pos.filter(|pos| *pos > p.start).map(|pos| pos - p.start).unwrap_or(p.length);
-        let shown = self.rec_state == 2;
-        let extra = self
-            .recording
-            .iter()
-            .enumerate()
-            .filter(|_| shown)
-            .filter_map(|(t, x)| x.as_ref().map(|(p, _)| (t, p.start, grow(p), rec_col)))
-            .chain(self.retro.iter().enumerate().flat_map(|(t, ps)| ps.iter().map(move |(p, _)| (t, p.start, p.length, retro_col))));
+        let shown = self.rec_state != 0;
+        let extra = self.recording.iter().enumerate().filter(|_| shown).filter_map(|(t, x)| x.as_ref().map(|(p, _)| (t, p.start, grow(p), rec_col)));
         for (t, start, length, col) in extra {
             let y = TIMELINE_H + t as f32 * rh;
             let x0 = start as f32 * self.zoom - off;
