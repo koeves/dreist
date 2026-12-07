@@ -233,7 +233,7 @@ fn step_drags_reach_the_whole_range() {
     let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
     let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
     let r = d.app().abs_rect(&grid);
-    let (t, s) = (lay.first_track + 1, lay.first_step + 4);
+    let (t, s) = (lay.track(1), lay.first_step + 4);
     let (x, y) = (r.x as f32 + lay.step_x(s) + 3.0, r.y as f32 + lay.row_y(1) + lay.row_h / 2.0);
     let e = d.s.ed.model.engine;
     let cur = d.s.ed.model.current_pattern(e);
@@ -261,7 +261,7 @@ fn selected_step_drags_reach_the_whole_range() {
     let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
     let r = d.app().abs_rect(&grid);
     let row = lay.tracks - 1;
-    let t = lay.first_track + row;
+    let t = lay.track(row);
     let at = |s: usize| (r.x as f32 + lay.step_x(lay.first_step + s) + 3.0, r.y as f32 + lay.row_y(row) + lay.row_h / 2.0);
     let e = d.s.ed.model.engine;
     let cur = d.s.ed.model.current_pattern(e);

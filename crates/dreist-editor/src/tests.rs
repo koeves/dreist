@@ -4313,7 +4313,7 @@ fn step_drags_reach_the_whole_range() {
     let e = ed.model.engine;
     let cur = ed.model.current_pattern(e);
     let (t, s) = (1usize, 5usize);
-    let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(t) + lay.row_h / 2.0);
+    let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(lay.row_of(t)) + lay.row_h / 2.0);
     let mouse = |ed: &mut Editor, kind: MouseKind, y: f32| ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y });
     for l in [lane::VELOCITY, lane::REPEATS] {
         ed.model.pattern_view[e].drag_lane = l;
@@ -4349,7 +4349,7 @@ fn selected_step_drags_reach_the_whole_range() {
     ed.model.pattern_view[e].drag_lane = lane::VELOCITY;
     // The bottom row: a drag down leaves the grid at once.
     let row = lay.tracks - 1;
-    let t = lay.first_track + row;
+    let t = lay.track(row);
     let at = |s: usize| (lay.step_x(s) + 2.0, lay.row_y(row) + lay.row_h / 2.0);
     let mouse = |ed: &mut Editor, kind: MouseKind, (x, y): (f32, f32)| ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y });
     for s in [3, 5] {
