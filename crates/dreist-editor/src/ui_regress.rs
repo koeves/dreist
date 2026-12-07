@@ -102,6 +102,33 @@ fn sweeps_cover_every_tab() {
     }
 }
 
+/// Dreist #200: the envelopes' Hold faders say what the hold does (time
+/// at the sustain level), each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn hold_faders_explain_the_hold() {
+    let Some(mut d) = driver(1.0) else { return };
+    for name in ["AmpEnvHold", "FreeEnvHold"] {
+        let Some(p) = d.app().root.path_of(name) else { panic!("{name} fader") };
+        assert!(d.app().shown(&p), "{name} is on screen");
+        let (x, y) = d.centre(&p);
+        d.step(format!("hover {name}"));
+        d.move_to(x, y);
+        let tip = d.app().tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+        let note = crate::tooltips::hold_note(&crate::tooltips::layer_mode(&d.s.ed.model));
+        assert!(tip.contains("Hold") && tip.contains(note), "{name}: {tip:?}");
+        // Dragging the fader reads out the value alone.
+        d.step(format!("drag {name}"));
+        d.press(dreist_gui::app::MouseButton::Left);
+        d.move_to(x, y - 20.0);
+        let tip = d.app().tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+        assert!(!tip.contains(note.trim()), "{name} while dragging: {tip:?}");
+        d.release(dreist_gui::app::MouseButton::Left);
+        d.move_to(x, y + 200.0);
+    }
+    d.assert_clean();
+}
+
 /// Clicks the open menu's item starting with `label`.
 fn pick(d: &mut Driver<Hosted>, label: &str) {
     use dreist_gui::app::MouseButton;

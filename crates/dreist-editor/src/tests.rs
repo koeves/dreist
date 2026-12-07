@@ -3989,6 +3989,47 @@ fn browser_source_list_item_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #200: the Hold faders' tooltips say the hold is the time at
+/// the sustain level, with the value.
+#[test]
+fn hold_tooltips_explain_the_hold() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    for (name, want) in [("AmpEnvHold", "Amp Env Hold (time at sustain"), ("FreeEnvHold", "Free Env Hold (time at sustain")] {
+        let Some(path) = ed.app.root.path_of(name) else { panic!("{name}") };
+        let (x, y) = ed.app.origin(&path);
+        let c = ed.app.ctrl(&path).unwrap();
+        let (cx, cy) = (x as f32 + c.rect.w as f32 / 2.0, y as f32 + c.rect.h as f32 / 2.0);
+        for ev in ed.app.mouse_move(cx, cy) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        let tip = ed.app.tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+        assert!(tip.contains(want) && tip.contains(" sec"), "{name}: {tip:?}");
+    }
+    // The note follows the layer's playback mode, and a drag reads out
+    // the value alone.
+    use crate::tooltips::hold_note;
+    assert!(hold_note("OneShotLengthBound").contains("full level"));
+    assert!(hold_note("Gated").contains("not used") && hold_note("Looping").contains("not used"));
+    let path = ed.app.root.path_of("AmpEnvHold").unwrap();
+    ed.app.dragging = true;
+    let (tip, _) = ed.tooltip_text(&path).expect("a readout while dragging");
+    ed.app.dragging = false;
+    assert!(tip.starts_with("Amp Env Hold:") && !tip.contains('('), "{tip:?}");
+    // The other faders keep their plain names.
+    let path = ed.app.root.path_of("AmpEnvDecay").unwrap();
+    let (x, y) = ed.app.origin(&path);
+    for ev in ed.app.mouse_move(x as f32 + 8.0, y as f32 + 60.0) {
+        ed.handle(&ev);
+    }
+    let t = ed.app.tooltip_target();
+    ed.handle(&UiEvent::ToolTip { path: t });
+    let tip = ed.app.tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+    assert!(tip.contains("Amp Env Decay") && !tip.contains("sustain"), "{tip:?}");
+}
+
 #[test]
 fn tooltips_follow_the_pointer() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
