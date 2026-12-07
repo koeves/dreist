@@ -355,7 +355,7 @@ impl Inspector {
     /// "Free Envelope " and its stage ("Attack: 0.25 sec", "Decay: … sec,
     /// Sustain: 050%" when the sustain handle is hidden, curves "Attack
     /// Curve: +20%") — else the marker under the pointer.
-    pub fn wave_tooltip(&self, app: &App, model: &Model, path: &[usize], x: f32, y: f32) -> Option<String> {
+    pub fn wave_tooltip(&self, app: &App, model: &Model, path: &[usize], x: f32, y: f32, hints: bool) -> Option<String> {
         let e = model.engine;
         let (p, l) = (model.pad[e], model.layer[e]);
         let c = app.ctrl(path)?;
@@ -377,8 +377,8 @@ impl Inspector {
             let (ay, ah) = geo.area(amp, self.env_visible)?;
             let sustain_shown = env_handles(model, e, p, l, amp, &mode, &geo, ay, ah).iter().any(|(i, _)| *i == 2);
             let curve = |i: usize| (v(i) * 200.0 - 100.0) as i64;
-            // #200: what the hold does, while hovering.
-            let hold_note = if app.dragging { "" } else { crate::tooltips::hold_note(&mode) };
+            // #200: what the hold does, while hovering with hints on.
+            let hold_note = if app.dragging || !hints { "" } else { crate::tooltips::hold_note(&mode) };
             let stage = match k {
                 0 => format!("Attack: {:.2} sec", secs(0, 10.0)),
                 1 if !sustain_shown => format!("Decay: {:.2} sec, Sustain: {sus:03}%", secs(1, 10.0)),

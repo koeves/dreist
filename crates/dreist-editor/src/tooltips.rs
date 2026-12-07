@@ -57,7 +57,7 @@ impl Editor {
     pub(crate) fn update_tooltip(&mut self, path: &[usize]) {
         let found = (0..=path.len()).rev().find_map(|n| self.tooltip_text(&path[..n]).map(|t| (n, t)));
         match found {
-            Some((n, (text, pos))) => {
+            Some((n, (text, pos))) if self.hints_shown() || self.shows_values(&path[..n]) => {
                 let anchor = path[..n].to_vec();
                 let text = if self.on_modulation_part(&anchor) { transmod_label(&text) } else { text };
                 // [re:17719e]: the
@@ -75,8 +75,19 @@ impl Editor {
                     None => self.app.set_tooltip(&anchor, &text, pos),
                 }
             }
-            None => self.app.hide_tooltip(),
+            _ => self.app.hide_tooltip(),
         }
+    }
+
+    /// The control's tooltip reads out a value (kept with hints off): knobs,
+    /// sliders and value boxes, the grids and wave displays, whose
+    /// tooltips give the step or marker under the pointer, and the velocity
+    /// split editors, which read out their velocities.
+    pub(crate) fn shows_values(&self, path: &[usize]) -> bool {
+        self.app.ctrl(path).is_some_and(|c| {
+            matches!(c.class.as_str(), "CtrlKnob" | "CtrlTransmodKnob" | "CtrlSlider" | "CtrlTransmodSlider" | "CtrlValueBox")
+                || ["Grid", "Wave", "Graph", "VelocitySplit"].iter().any(|k| c.overload.contains(k))
+        })
     }
 
     /// Whether the pointer is over the part of a transmod control that edits
@@ -136,8 +147,8 @@ impl Editor {
         if let Some(par) = self.inspector.layer_param_at(path, name) {
             let e = self.model.engine;
             let mut label = crate::transmod::camel_words(par.enum_name());
-            // #200: what the hold does, while hovering.
-            if matches!(par, dreist_formats::LayerParam::AmpEnvHold | dreist_formats::LayerParam::FreeEnvHold) && !self.app.dragging {
+            // #200: what the hold does, while hovering with hints on.
+            if matches!(par, dreist_formats::LayerParam::AmpEnvHold | dreist_formats::LayerParam::FreeEnvHold) && !self.app.dragging && self.hints_shown() {
                 label.push_str(hold_note(&layer_mode(&self.model)));
             }
             if c.class == "CtrlButton" || c.class == "CtrlPopupButton" {
@@ -218,7 +229,7 @@ impl Editor {
         if c.overload == "LayerWaveDisplay" {
             let (ox, oy) = self.app.origin(path);
             let (mx, my) = self.app.mouse_pos();
-            return self.inspector.wave_tooltip(&self.app, &self.model, path, mx - ox as f32, my - oy as f32).map(|t| (t, Pos::Below));
+            return self.inspector.wave_tooltip(&self.app, &self.model, path, mx - ox as f32, my - oy as f32, self.hints_shown()).map(|t| (t, Pos::Below));
         }
         if c.overload == "PatternGraph" {
             let ox = self.app.origin(path).0 as f32;
