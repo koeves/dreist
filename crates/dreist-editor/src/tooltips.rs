@@ -80,11 +80,13 @@ impl Editor {
     }
 
     /// The control's tooltip reads out a value (kept with hints off): knobs,
-    /// sliders and value boxes, and the grids and wave displays, whose
-    /// tooltips give the step or marker under the pointer.
-    fn shows_values(&self, path: &[usize]) -> bool {
+    /// sliders and value boxes, the grids and wave displays, whose
+    /// tooltips give the step or marker under the pointer, and the velocity
+    /// split editors, which read out their velocities.
+    pub(crate) fn shows_values(&self, path: &[usize]) -> bool {
         self.app.ctrl(path).is_some_and(|c| {
-            matches!(c.class.as_str(), "CtrlKnob" | "CtrlTransmodKnob" | "CtrlSlider" | "CtrlTransmodSlider" | "CtrlValueBox") || ["Grid", "Wave", "Graph"].iter().any(|k| c.overload.contains(k))
+            matches!(c.class.as_str(), "CtrlKnob" | "CtrlTransmodKnob" | "CtrlSlider" | "CtrlTransmodSlider" | "CtrlValueBox")
+                || ["Grid", "Wave", "Graph", "VelocitySplit"].iter().any(|k| c.overload.contains(k))
         })
     }
 

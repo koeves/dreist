@@ -4776,6 +4776,8 @@ fn tools_menu_turns_hints_off() {
     for name in ["GlobalGain", "AmpEnvHold"] {
         assert!(hover(&mut ed, name).is_some_and(|t| t.contains(':')), "{name} still reads out its value");
     }
+    let split = ed.app.root.path_of("VSplit0").expect("velocity split editor");
+    assert!(ed.shows_values(&split), "the velocity split editors read out their velocities");
     ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
     assert!(hover(&mut ed, "PlayButton").is_some(), "back on");
 }
