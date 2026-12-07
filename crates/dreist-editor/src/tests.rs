@@ -5301,6 +5301,12 @@ fn browser_hides_what_the_system_hides() {
     std::fs::create_dir_all(dir.join("Kicks")).unwrap();
     assert!(!browser::hidden(&dir.join("Kicks")));
     assert_eq!(browser::hidden(&dot), !cfg!(windows));
+    // macOS metadata stays out everywhere (a `._` file is no audio file).
+    for name in ["._Kick 1.wav", ".DS_Store"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+        assert!(browser::mac_metadata(name) && browser::hidden(&dir.join(name)), "{name}");
+    }
+    assert!(!browser::mac_metadata(".ACS1 Loops (128 BPM)") && !browser::mac_metadata("Kick 1.wav"));
     #[cfg(windows)]
     {
         let ok = std::process::Command::new("attrib").arg("+h").arg(dir.join("Kicks")).status().is_ok_and(|s| s.success());
