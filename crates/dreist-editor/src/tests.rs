@@ -1513,6 +1513,44 @@ fn output_selector_route_all_menu() {
     assert!(m.iter().enumerate().all(|(i, m)| m.value[0] == (i + 2) as f32));
 }
 
+/// Dreist engine names: the engine buttons show each engine's name, cut at
+/// the end without "..." to fit, or the number while the name is the
+/// default "Engine N"; a rename shows at once.
+#[test]
+fn engine_buttons_show_the_engine_names() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    let base = ed.header.selectors.clone().unwrap();
+    let label = |ed: &Editor, e: usize| ed.app.ctrl(&base).unwrap().children[e].find("NameLabel").unwrap().text.clone();
+    ed.sync();
+    assert_eq!((0..8).map(|e| label(&ed, e)).collect::<Vec<_>>(), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    for (e, n) in ["Rev", "Pops", "Engine 3", "Engine 1", "Whistle", "Supercalifragilistic"].into_iter().enumerate() {
+        ed.model.engine_mut(e).set("Name", n);
+    }
+    ed.sync();
+    assert_eq!(label(&ed, 0), "Rev");
+    assert_eq!(label(&ed, 1), "Pops");
+    // The default name shows the number, another engine's default the name.
+    assert_eq!(label(&ed, 2), "3");
+    assert!(label(&ed, 3).starts_with("Eng"), "{}", label(&ed, 3));
+    for e in [3, 4, 5] {
+        let (full, shown) = (ed.model.engine_name(e), label(&ed, e));
+        assert!(!shown.contains("...") && full.starts_with(&shown) && !shown.is_empty(), "{full} shows as {shown}");
+    }
+    let long = label(&ed, 5);
+    assert!(long.chars().count() < 20, "a long name is cut: {long}");
+    let mut w = |t: &str| {
+        let l = ed.app.ctrl(&base).unwrap().children[5].find("NameLabel").unwrap().clone();
+        let font = ed.app.skin.styles.font(&l.style);
+        (ed.app.fonts.measure(&font, t).0, l.rect.w as f32)
+    };
+    let (shown_w, room) = w(&long);
+    assert!(shown_w <= room, "{long} fits: {shown_w} > {room}");
+    let longer: String = "Supercalifragilistic".chars().take(long.chars().count() + 1).collect();
+    assert!(w(&longer).0 > room, "only what fits is dropped: {longer} would fit too");
+    // The cut keeps at least one character.
+    assert_eq!(crate::header::cut_to_width("Wide", 0.0, &mut |t| t.len() as f32), "W");
+}
+
 #[test]
 fn engine_selector_menu() {
     let p = demo("Presets/Hollow.geist");
