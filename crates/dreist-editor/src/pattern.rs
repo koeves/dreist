@@ -591,6 +591,8 @@ pub struct GridLayout {
     pub tracks: usize,
     /// Tracks in the bank (16 or 64).
     pub total_tracks: usize,
+    /// Rows scrolled past at the top (0: the bank's highest pad on top).
+    pub first_row: usize,
     pub row_h: f32,
     pub step_w: f32,
     /// Steps in the pattern.
@@ -617,12 +619,16 @@ impl GridLayout {
         let visible_steps = ((w as f32 / step_w).floor() as usize).clamp(1, steps);
         let first_step = view.h_scroll.min(steps - visible_steps);
         let track_y = (0..rows_fit).map(|r| r as f32 * row_h).collect();
-        GridLayout { first_track: first + first_row, tracks: rows_fit, total_tracks: count, row_h, step_w, steps, first_step, visible_steps, track_y, graphs: Vec::new() }
+        // Rows stack bottom-up: the bank's first pad is the bottom row
+        // ([re:3fa719] [re:a0c126]).
+        let first_track = first + count - rows_fit - first_row;
+        GridLayout { first_track, tracks: rows_fit, total_tracks: count, first_row, row_h, step_w, steps, first_step, visible_steps, track_y, graphs: Vec::new() }
     }
 
     /// MultiTrack layout (track dimensions [re:b32367]): each opened
     /// track is followed by one graph row per lane, max(2·row height, 75)
-    /// px high; rows start at the scrolled-to track.
+    /// px high, the last lane nearest the track ([re:df544e]); rows start
+    /// at the scrolled-to track, the highest pad on top.
     pub fn compute_multi(model: &Model, pat: &PatternData, w: i32, h: i32, lanes_of: &dyn Fn(usize) -> Vec<usize>) -> GridLayout {
         let mut lay = GridLayout::compute(model, pat, w, h);
         let view = model.pattern_view[model.engine];
@@ -630,8 +636,9 @@ impl GridLayout {
         let graph_h = (lay.row_h * 2.0).max(75.0).floor();
         // Scrolling stops once the last track's rows reach the bottom.
         let (mut below, mut last_first) = (0.0f32, 0);
+        let top = first + count - 1;
         for r in (0..count).rev() {
-            below += lay.row_h + lanes_of(first + r).len() as f32 * graph_h;
+            below += lay.row_h + lanes_of(top - r).len() as f32 * graph_h;
             if below > h as f32 {
                 last_first = r + 1;
                 break;
@@ -639,22 +646,33 @@ impl GridLayout {
         }
         let first_row = view.v_scroll.min(last_first.min(count.saturating_sub(1)));
         let (mut y, mut track_y, mut graphs) = (0.0f32, Vec::new(), Vec::new());
-        for t in first + first_row..first + count {
+        for t in (first..=top - first_row).rev() {
             if y >= h as f32 && !track_y.is_empty() {
                 break;
             }
             track_y.push(y);
             y += lay.row_h;
-            for (slot, lane) in lanes_of(t).into_iter().enumerate() {
+            for (slot, lane) in lanes_of(t).into_iter().enumerate().rev() {
                 graphs.push(GraphRow { track: t, slot, lane, y, h: graph_h });
                 y += graph_h;
             }
         }
-        lay.first_track = first + first_row;
         lay.tracks = track_y.len().max(1);
+        lay.first_track = top - first_row + 1 - lay.tracks;
+        lay.first_row = first_row;
         lay.track_y = if track_y.is_empty() { vec![0.0] } else { track_y };
         lay.graphs = graphs;
         lay
+    }
+
+    /// The track drawn in visible row `row` (rows count from the top).
+    pub fn track(&self, row: usize) -> usize {
+        (self.first_track + self.tracks - 1).saturating_sub(row)
+    }
+
+    /// The visible row of `track`, clamped to the visible rows.
+    pub fn row_of(&self, track: usize) -> usize {
+        (self.first_track + self.tracks - 1).saturating_sub(track).min(self.tracks - 1)
     }
 
     /// Top of visible track row `row`.
@@ -692,7 +710,7 @@ impl GridLayout {
         }
         let row = self.track_y.iter().position(|&ty| y >= ty && y < ty + self.row_h)?;
         let step = self.first_step + (x / self.step_w) as usize;
-        (row < self.tracks && step < self.steps).then_some((self.first_track + row, step))
+        (row < self.tracks && step < self.steps).then_some((self.track(row), step))
     }
 }
 
@@ -977,13 +995,13 @@ impl PatternPanel {
         }
         let Some(row) = (0..lay.tracks).find(|&r| {
             let ry = lay.row_y(r);
-            let len = pat.tracks.get(lay.first_track + r).map(|t| t.length as usize).filter(|l| *l > 0).unwrap_or(pat.steps as usize);
+            let len = pat.tracks.get(lay.track(r)).map(|t| t.length as usize).filter(|l| *l > 0).unwrap_or(pat.steps as usize);
             let mx = Self::marker_x(lay, len, w);
             x >= mx && x < mx + MARKER_W && y >= ry && y < ry + lay.row_h.min(MARKER_H)
         }) else {
             return false;
         };
-        let track = lay.first_track + row;
+        let track = lay.track(row);
         if kind == MouseKind::RightDown {
             send(track, pat.steps as usize, out);
         } else {
@@ -1106,7 +1124,7 @@ impl PatternPanel {
         let lay = self.layout_of(model, &pat, g.rect.w, g.rect.h);
         // Scroll bars: visible fraction and position.
         let vfrac = lay.tracks as f32 / lay.total_tracks as f32;
-        let vpos = if lay.total_tracks > lay.tracks { (lay.first_track - model.visible_pads().0) as f32 / (lay.total_tracks - lay.tracks) as f32 } else { 0.0 };
+        let vpos = if lay.total_tracks > lay.tracks { lay.first_row as f32 / (lay.total_tracks - lay.tracks) as f32 } else { 0.0 };
         let hfrac = lay.visible_steps as f32 / lay.steps as f32;
         let hpos = if lay.steps > lay.visible_steps { lay.first_step as f32 / (lay.steps - lay.visible_steps) as f32 } else { 0.0 };
         set(app, "VScrollBar", &|c| {
@@ -1121,12 +1139,12 @@ impl PatternPanel {
             self.grid_w.set(g.rect.w);
         }
         let selected = model.pad[e];
-        let names: Vec<String> = (0..lay.tracks).map(|r| model.pad_name(e, lay.first_track + r).unwrap_or_else(|| format!("Pad {}", lay.first_track + r + 1))).collect();
-        let gains: Vec<f32> = (0..lay.tracks).map(|r| model.pad_gain(e, lay.first_track + r)).collect();
+        let names: Vec<String> = (0..lay.tracks).map(|r| model.pad_name(e, lay.track(r)).unwrap_or_else(|| format!("Pad {}", lay.track(r) + 1))).collect();
+        let gains: Vec<f32> = (0..lay.tracks).map(|r| model.pad_gain(e, lay.track(r))).collect();
         let multi = self.multi;
         set(app, "View", &|c| c.on = !multi);
         self.apply_view(app);
-        let open: Vec<bool> = (0..lay.tracks).map(|r| self.auto_open.contains(&(e, lay.first_track + r))).collect();
+        let open: Vec<bool> = (0..lay.tracks).map(|r| self.auto_open.contains(&(e, lay.track(r)))).collect();
         let (Some(rp), Some(t)) = (self.rows.clone(), self.row_template.clone()) else { return };
         let auto_t = self.auto_template.clone();
         let Some(rows) = app.ctrl_mut(&rp) else { return };
@@ -1166,7 +1184,7 @@ impl PatternPanel {
                 continue;
             }
             let Some(r) = row.attr("trackRow").and_then(|v| v.parse::<usize>().ok()) else { continue };
-            let track = lay.first_track + r;
+            let track = lay.track(r);
             let is_open = open.get(r).copied().unwrap_or(false);
             // The disclosure button draws an arrow, not its skin text:
             // right when closed, down when the graphs are open.
@@ -1500,7 +1518,7 @@ impl PatternPanel {
                 v.v_scroll = (v.v_scroll as i32 - dy.signum() as i32).max(0) as usize;
                 // Clamp through the layout.
                 if let Some(lay) = self.layout(app, model) {
-                    model.pattern_view[e].v_scroll = lay.first_track - model.visible_pads().0;
+                    model.pattern_view[e].v_scroll = lay.first_row;
                 }
                 true
             }
@@ -2055,7 +2073,7 @@ impl PatternPanel {
             let rp = self.rows.clone()?;
             let r = app.ctrl(path.get(..rp.len() + 1)?)?.attr("trackRow")?.parse::<usize>().ok()?;
             let lay = self.layout(app, model)?;
-            let t = lay.first_track + r;
+            let t = lay.track(r);
             if !self.auto_open.remove(&(e, t)) {
                 self.auto_open.insert((e, t));
                 self.auto_lanes.entry((e, t)).or_insert_with(|| vec![0]);
@@ -2473,7 +2491,7 @@ impl PatternPanel {
         let lay = self.grid_layout(model, &pat, c);
         let mut cols = std::collections::BTreeSet::new();
         for row in 0..lay.tracks {
-            let tl = pat.tracks.get(lay.first_track + row).map(|t| t.length.max(1)).unwrap_or(pat.steps) as usize;
+            let tl = pat.tracks.get(lay.track(row)).map(|t| t.length.max(1)).unwrap_or(pat.steps) as usize;
             cols.extend([old, new].into_iter().flatten().map(|pos| pos as usize % tl.max(1)));
         }
         cols.into_iter().filter(|st| lay.step_range().contains(st)).map(|st| (lay.step_x(st), lay.step_w)).collect()
@@ -2500,14 +2518,14 @@ impl PatternPanel {
         // Selected track row.
         let sel = model.pad[e];
         if sel >= lay.first_track && sel < lay.first_track + lay.tracks {
-            let y = lay.row_y(sel - lay.first_track);
+            let y = lay.row_y(lay.row_of(sel));
             p.fill_rect(RectF::new(0.0, y, w, lay.row_h), s.colour(BACK_STYLE, "colSelectedTrack", pink));
         }
         // Playback position (per-track step when tracks wrap).
         if let Some(pos) = model.steps[e] {
             let col = s.colour(BACK_STYLE, "colPosition", pink);
             for row in 0..lay.tracks {
-                let tl = pat.tracks.get(lay.first_track + row).map(|t| t.length.max(1)).unwrap_or(pat.steps) as usize;
+                let tl = pat.tracks.get(lay.track(row)).map(|t| t.length.max(1)).unwrap_or(pat.steps) as usize;
                 let st = pos as usize % tl.max(1);
                 if lay.step_range().contains(&st) {
                     p.fill_rect(RectF::new(lay.step_x(st), lay.row_y(row), lay.step_w - 1.0, lay.row_h), col);
@@ -2519,7 +2537,7 @@ impl PatternPanel {
         let selected_col = s.colour(TRACK_STYLE, "colSelected", pink);
         let overlay = s.colour(TRACK_STYLE, "colOverlay", pink);
         for row in 0..lay.tracks {
-            let Some(t) = pat.tracks.get(lay.first_track + row) else { continue };
+            let Some(t) = pat.tracks.get(lay.track(row)) else { continue };
             for (st, step) in t.steps.iter().enumerate().take(lay.steps) {
                 if !step.on || !lay.step_range().contains(&st) {
                     continue;
@@ -2538,12 +2556,12 @@ impl PatternPanel {
                 };
                 let vel = step.lanes[lane::VELOCITY].clamp(0.0, 1.0);
                 let radius = if a.h * 0.5 < 2.0 { (a.h * 0.25).floor().max(0.0) } else { 2.0 };
-                let col = if self.selection.contains(&(lay.first_track + row, st)) { selected_col } else { step_col };
+                let col = if self.selection.contains(&(lay.track(row), st)) { selected_col } else { step_col };
                 p.fill_rounded(a, radius, [true; 4], col.with_alpha(vel * 0.85 + 0.15));
             }
             // Beyond the track length (while a marker is dragged: the
             // length the release would set).
-            let drag = self.marker_drag.filter(|(tr, _, all)| *all || *tr == lay.first_track + row);
+            let drag = self.marker_drag.filter(|(tr, _, all)| *all || *tr == lay.track(row));
             let len = drag.map(|(_, x, _)| Self::snapped_len(&lay, x)).unwrap_or(t.length as usize);
             if len < lay.steps {
                 let x = lay.step_x(len).max(0.0);
@@ -2563,8 +2581,8 @@ impl PatternPanel {
         // The rubber band.
         let sel = s.colour("PatternTrackMarkerStyle", "colAltFill", Colour::rgba(0, 200, 255, 255));
         if let Some(((t0, s0), (t1, s1))) = self.band {
-            let r0 = lay.row_y(t0.min(t1).saturating_sub(lay.first_track));
-            let r1 = lay.row_y(t0.max(t1).saturating_sub(lay.first_track)) + lay.row_h;
+            let r0 = lay.row_y(lay.row_of(t0.max(t1)));
+            let r1 = lay.row_y(lay.row_of(t0.min(t1))) + lay.row_h;
             let x0 = lay.step_x(s0.min(s1));
             let x1 = lay.step_x(s0.max(s1) + 1);
             p.fill_rect(RectF::new(x0, r0, x1 - x0, r1 - r0), sel.with_alpha(0.15));
@@ -2800,7 +2818,7 @@ impl StepCtx<'_> {
     /// (lane 4: the upper half of the row is 1, else 0) for steps a..=b.
     fn set_velocity_no_fade(&self, out: &mut Vec<Command>, track: usize, y: f32, b: &mut Brush, a: usize, z: usize, v: f32) -> f32 {
         let v = if self.drag_lane == 4 {
-            let top = self.lay.track_y.get(track.saturating_sub(self.lay.first_track)).copied().unwrap_or(0.0);
+            let top = self.lay.track_y.get(self.lay.row_of(track)).copied().unwrap_or(0.0);
             if y - top < self.lay.row_h / 2.0 { 1.0 } else { 0.0 }
         } else {
             v + (y - b.last_y) * -0.005
@@ -2822,7 +2840,7 @@ impl StepCtx<'_> {
         if !fade || hi == lo {
             return self.set_velocity_no_fade(out, track, y, b, lo, hi, v);
         }
-        let top = self.lay.track_y.get(track.saturating_sub(self.lay.first_track)).copied().unwrap_or(0.0);
+        let top = self.lay.track_y.get(self.lay.row_of(track)).copied().unwrap_or(0.0);
         let (sx, rh) = (self.lay.step_x(step), self.lay.row_h);
         let span = (hi - lo) as f32;
         let six = (rh * 6.0).round().max(1.0);
