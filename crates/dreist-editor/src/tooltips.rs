@@ -31,6 +31,11 @@ const HELP: [(&str, &str); 7] = [
     ("SourceList", "Set where the sampler takes its input from"),
 ];
 
+/// What the envelopes' hold does, after its name in the fader and handle
+/// tooltips: the time at the sustain level after the decay, before the
+/// release; gated and looping layers sustain until the note ends instead.
+pub(crate) const HOLD_NOTE: &str = " (time at sustain, not used when gated or looping)";
+
 impl Editor {
     /// Show the tooltip for the control at `path` (or the nearest parent
     /// that has one), else hide it.
@@ -115,7 +120,11 @@ impl Editor {
         // Layer panel ([re:7eb9d2]).
         if let Some(par) = self.inspector.layer_param_at(path, name) {
             let e = self.model.engine;
-            let label = crate::transmod::camel_words(par.enum_name());
+            let mut label = crate::transmod::camel_words(par.enum_name());
+            // #200: the hold comes after the decay, at the sustain level.
+            if matches!(par, dreist_formats::LayerParam::AmpEnvHold | dreist_formats::LayerParam::FreeEnvHold) {
+                label.push_str(HOLD_NOTE);
+            }
             if c.class == "CtrlButton" || c.class == "CtrlPopupButton" {
                 // The Algorithm and Type popups: the parameter and its pick.
                 if c.class == "CtrlPopupButton" {
