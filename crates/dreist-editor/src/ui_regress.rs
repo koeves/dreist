@@ -135,6 +135,44 @@ fn pad_layer_menus_open_at_the_pointer() {
     d.assert_clean();
 }
 
+/// Dreist engine names: renaming an engine shows the name on its button,
+/// cut without "..." to fit; resetting it brings the number back. Each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn engine_buttons_show_renamed_engines() {
+    use dreist_gui::keys::Key;
+    let Some(mut d) = driver(1.0) else { return };
+    let base = d.s.ed.header.selectors.clone().expect("engine selectors");
+    let button = |d: &mut Driver<Hosted>, e: usize| {
+        let s = [base.clone(), vec![e]].concat();
+        let k = d.app().ctrl(&s).and_then(|c| c.children.iter().position(|k| k.name == "EngineSelectionButton")).expect("a selection button");
+        [s, vec![k]].concat()
+    };
+    let label = |d: &mut Driver<Hosted>, e: usize| d.app().ctrl(&base).and_then(|c| c.children[e].find("NameLabel")).map(|l| l.text.clone()).unwrap_or_default();
+    assert_eq!(label(&mut d, 6), "7");
+    for (e, name) in [(6usize, "Whistle"), (1, "Pops"), (6, "Supercalifragilistic")] {
+        let b = button(&mut d, e);
+        d.step(format!("rename engine {} to {name}", e + 1));
+        d.right_click(&b);
+        pick(&mut d, "Rename engine");
+        d.cmd_key("a");
+        d.type_text(name);
+        d.key(Key::Named("Enter"));
+        let shown = label(&mut d, e);
+        assert!(!shown.is_empty() && name.starts_with(&shown) && !shown.contains("..."), "{name} shows as {shown}");
+    }
+    assert_eq!(label(&mut d, 1), "Pops");
+    assert!(label(&mut d, 6).len() < "Supercalifragilistic".len(), "a long name is cut: {}", label(&mut d, 6));
+    let b = button(&mut d, 6);
+    d.step("reset engine 7");
+    d.right_click(&b);
+    pick(&mut d, "Reset engine");
+    d.settle(4);
+    assert_eq!(label(&mut d, 6), "7");
+    d.assert_clean();
+}
+
 /// Six short WAVs in a fresh folder.
 fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     let dir = std::env::temp_dir().join(format!("dreist-uiregress-{name}-{}", std::process::id()));
