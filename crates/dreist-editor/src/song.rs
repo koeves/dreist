@@ -1140,7 +1140,7 @@ impl SongPanel {
     }
 
     /// Parts being recorded show only while the recorder is armed or
-    /// records ([re:396100]: the track body draws its open part only behind
+    /// records ([re:b2bd82]: the track body draws its open part only behind
     /// the flag the tick sets to "record state not idle"); patterns started
     /// otherwise (scenes, pads) are only tracked for retro record.
     fn recording_shown(&self) -> bool {
@@ -1255,7 +1255,7 @@ impl SongPanel {
             }
         }
         // Parts being recorded (colRecording), while the recorder is armed
-        // or records. The retro buffer is never drawn ([re:396100]: its
+        // or records. The retro buffer is never drawn ([re:b2bd82]: its
         // draw flag is never set); it only waits for a Grab.
         let rec_col = s.colour(PART_STYLE, "colRecording", pink);
         let grow = |p: &SongPart| model.song_pos.filter(|pos| *pos > p.start).map(|pos| pos - p.start).unwrap_or(p.length);
