@@ -1560,23 +1560,33 @@ fn envelope_points(model: &Model, e: usize, p: usize, l: usize, amp: bool, mode:
     let gated = matches!(mode, "Gated" | "Looping");
     let sustain_end = if gated { (start_t + a + d).max(end_t) - start_t } else { a + d + hold };
     let total = (sustain_end + r).max(1e-3);
-    // Enough steps for a smooth curve.
+    // Run the envelope finely enough that its 4-sample minimum attack and
+    // whole-sample segment lengths stay far below a pixel (#197), then keep
+    // about 600 points plus every corner.
     let steps = 600usize;
-    let sr = steps as f32 / total;
+    let sr = (steps as f32 / total).max(1000.0).min(200_000.0 / total);
+    let n = (total * sr).ceil() as usize;
     let mut env = dreist_dsp::envelope::Envelope::new(sr);
     env.initialize(&params, !gated, 1.0);
     env.note_on();
-    let mut out = Vec::with_capacity(steps + 2);
-    let mut buf = [0.0f32; 1];
-    for i in 0..=steps {
-        let t = i as f32 / sr;
-        if gated && t >= sustain_end && i > 0 && (t - 1.0 / sr) < sustain_end {
+    let mut buf = vec![0.0f32; n + 1];
+    let off = gated.then(|| ((sustain_end * sr).ceil() as usize).clamp(1, n));
+    match off {
+        Some(k) => {
+            env.process(&mut buf[..k]);
             env.note_off();
+            env.process(&mut buf[k..]);
         }
-        env.process(&mut buf);
-        out.push((start_t + t, buf[0]));
+        None => {
+            env.process(&mut buf);
+        }
     }
-    out
+    let ai = (a * sr).floor().max(4.0) as usize;
+    let di = ai + (d * sr).floor() as usize;
+    let corners = [Some(ai), Some(di), (!gated).then(|| (di as f32 + hold * sr).ceil() as usize), off];
+    let stride = (n / steps).max(1);
+    let corner = |i: usize| corners.iter().flatten().any(|&c| i + 1 >= c && i <= c);
+    buf.iter().enumerate().filter(|&(i, _)| i % stride == 0 || i == n || corner(i)).map(|(i, v)| (start_t + i as f32 / sr, *v)).collect()
 }
 
 /// Sampling mode: the whole take fills the display (the take's start and
@@ -1631,6 +1641,29 @@ mod tests {
         // The decay handle also sets the sustain from y (not with shift).
         assert_eq!(env_drag_values(&model, 0, 0, 0, true, 1, (true, true), &g, 125.0, 25.0, false).len(), 2);
         assert_eq!(env_drag_values(&model, 0, 0, 0, true, 1, (true, true), &g, 125.0, 25.0, true).len(), 1);
+    }
+
+    /// #197: with a long hold or release the drawn attack still peaks
+    /// where its handle sits.
+    #[test]
+    fn envelope_curve_meets_the_attack_handle() {
+        use dreist_formats::Node;
+        for (mode, attack, hold, release) in [("OneShot", 0.3f32, 1.0f32, 0.8f32), ("OneShot", 0.5, 0.9, 1.0), ("Gated", 0.3, 0.0, 1.0), ("OneShot", 0.6, 0.0, 0.0)] {
+            let mut doc = Node::new("root", None);
+            let mut eng = Node::new("Engine", Some("Engine0"));
+            let mut pad = Node::new("Pad", Some("Pad0"));
+            let mut l = Node::new("Layer", Some("Layer0"));
+            l.set("AmpEnvAttack", attack).set("AmpEnvDecay", 0.5).set("AmpEnvSustain", 0.5).set("AmpEnvHold", hold).set("AmpEnvRelease", release);
+            pad.children.push(l);
+            eng.children.push(pad);
+            doc.children.push(eng);
+            let model = Model::new(doc);
+            let pts = envelope_points(&model, 0, 0, 0, true, mode, 1.0, 40.0);
+            let a = attack.powi(4) * 10.0;
+            let peak = pts.iter().find(|p| p.1 >= 1.0).expect("the curve reaches the peak").0 - 1.0;
+            assert!((peak - a).abs() < 0.01, "{mode} attack {attack}: peak at {peak} s, handle at {a} s");
+            assert!(pts.len() < 700, "{}", pts.len());
+        }
     }
 
     use super::*;
