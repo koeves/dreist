@@ -135,6 +135,44 @@ fn pad_layer_menus_open_at_the_pointer() {
     d.assert_clean();
 }
 
+/// Dreist engine names: renaming an engine shows the name on its button,
+/// cut without "..." to fit; resetting it brings the number back. Each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn engine_buttons_show_renamed_engines() {
+    use dreist_gui::keys::Key;
+    let Some(mut d) = driver(1.0) else { return };
+    let base = d.s.ed.header.selectors.clone().expect("engine selectors");
+    let button = |d: &mut Driver<Hosted>, e: usize| {
+        let s = [base.clone(), vec![e]].concat();
+        let k = d.app().ctrl(&s).and_then(|c| c.children.iter().position(|k| k.name == "EngineSelectionButton")).expect("a selection button");
+        [s, vec![k]].concat()
+    };
+    let label = |d: &mut Driver<Hosted>, e: usize| d.app().ctrl(&base).and_then(|c| c.children[e].find("NameLabel")).map(|l| l.text.clone()).unwrap_or_default();
+    assert_eq!(label(&mut d, 6), "7");
+    for (e, name) in [(6usize, "Whistle"), (1, "Pops"), (6, "Supercalifragilistic")] {
+        let b = button(&mut d, e);
+        d.step(format!("rename engine {} to {name}", e + 1));
+        d.right_click(&b);
+        pick(&mut d, "Rename engine");
+        d.cmd_key("a");
+        d.type_text(name);
+        d.key(Key::Named("Enter"));
+        let shown = label(&mut d, e);
+        assert!(!shown.is_empty() && name.starts_with(&shown) && !shown.contains("..."), "{name} shows as {shown}");
+    }
+    assert_eq!(label(&mut d, 1), "Pops");
+    assert!(label(&mut d, 6).len() < "Supercalifragilistic".len(), "a long name is cut: {}", label(&mut d, 6));
+    let b = button(&mut d, 6);
+    d.step("reset engine 7");
+    d.right_click(&b);
+    pick(&mut d, "Reset engine");
+    d.settle(4);
+    assert_eq!(label(&mut d, 6), "7");
+    d.assert_clean();
+}
+
 /// Six short WAVs in a fresh folder.
 fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     let dir = std::env::temp_dir().join(format!("dreist-uiregress-{name}-{}", std::process::id()));
@@ -266,6 +304,78 @@ fn lattice(d: &mut Driver<Hosted>, path: &[usize], cols: usize, rows: usize) -> 
         }
     }
     out
+}
+
+/// Dreist #197: with a long hold the drawn amp envelope peaks under its
+/// attack handle, also after dragging the handle (each frame checked).
+/// With no decay nothing of the envelope rises above the sustain level
+/// right of the handle.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn envelope_attack_meets_its_handle() {
+    let (dir, _) = samples("envelope-attack");
+    // 10 s, so the end marker stays clear of the handle.
+    let f = dir.join("quiet.wav");
+    dreist_engine::write_wav(&f, 44100, &vec![0.0; 441_000], &vec![0.0; 441_000]).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    // A wide window: the old drawing put the peak about W / 150 px late.
+    d.step("a wide window");
+    d.resize(2400, 1000);
+    d.step("a layer with a long hold and no decay");
+    let e = d.s.ed.model.engine;
+    d.s.ed
+        .model
+        .layer_mut(e, 0, 0)
+        .set("AudioFileName", f.to_string_lossy())
+        .set("AmpEnvAttack", 0.3)
+        .set("AmpEnvDecay", 0.0)
+        .set("AmpEnvSustain", 0.2)
+        .set("AmpEnvHold", 1.0)
+        .set("AmpEnvRelease", 0.8);
+    d.s.ed.sync();
+    d.app().dirty = true;
+    d.frame();
+    let wp = find(&mut d, "LayerWaveDisplay").expect("layer wave display");
+    let r = d.app().abs_rect(&wp);
+    let attack_handle = |d: &mut Driver<Hosted>| {
+        let mut hit = Vec::new();
+        for yi in 0..r.h {
+            for xi in 0..r.w {
+                let ed = &d.s.ed;
+                if ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, xi as f32, yi as f32).is_some_and(|t| t.starts_with("Amp Envelope Attack")) {
+                    hit.push((xi, yi));
+                }
+            }
+        }
+        assert!(!hit.is_empty(), "an amp attack handle");
+        let (x0, x1) = (hit.iter().map(|h| h.0).min().unwrap(), hit.iter().map(|h| h.0).max().unwrap());
+        let (y0, y1) = (hit.iter().map(|h| h.1).min().unwrap(), hit.iter().map(|h| h.1).max().unwrap());
+        (r.x + x0, r.x + x1, r.y + (y0 + y1) / 2)
+    };
+    let check = |d: &mut Driver<Hosted>, what: &str| {
+        let (_, right, peak_y) = attack_handle(d);
+        let img = d.s.ed.render_frame(1.0).clone();
+        let top = r.y + crate::timeline::WAVE_TOP as i32;
+        // Amp on the upper half: level 0.6 sits 40% down it; the hold
+        // (level 0.2) far right shows the background there.
+        let half = (r.y + r.h - top) / 2;
+        let y = top + half * 2 / 5;
+        assert!(peak_y <= top + 6, "{what}: the handle sits at the peak ({peak_y} vs {top})");
+        let bg = img.pixel((r.x + r.w - 40) as u32, y as u32).unwrap();
+        for x in (right + 2)..(right + 12) {
+            let p = img.pixel(x as u32, y as u32).unwrap();
+            let diff = [p.red().abs_diff(bg.red()), p.green().abs_diff(bg.green()), p.blue().abs_diff(bg.blue())].into_iter().max().unwrap();
+            assert!(diff <= 8, "{what}: the envelope still rises {} px right of the attack handle", x - right);
+        }
+    };
+    check(&mut d, "loaded");
+    let (left, right, peak_y) = attack_handle(&mut d);
+    let x = (left + right) as f32 / 2.0;
+    d.step("drag the attack handle right");
+    d.drag((x, peak_y as f32), (x + 4.0, peak_y as f32), 4);
+    check(&mut d, "dragged");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn by_overload(c: &Ctrl, overload: &str, path: &mut Vec<usize>) -> Option<Vec<usize>> {
