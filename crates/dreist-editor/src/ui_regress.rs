@@ -791,6 +791,45 @@ fn repainted_areas_match_whole_frames() {
     }
 }
 
+/// Dreist #196: Tools › Show hints turned off from the menu (each frame
+/// checked): hovering a button shows nothing, a knob still reads out its
+/// value; turned back on, the button's hint returns.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn hints_can_be_turned_off() {
+    use dreist_gui::keys::Key;
+    let Some(mut d) = driver(1.0) else { return };
+    d.s.ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, true);
+    let tools = d.app().root.path_of("ToolButton").expect("Tools");
+    let toggle = |d: &mut Driver<Hosted>| {
+        d.step("open Tools");
+        d.click(&tools);
+        let m = d.app().menu.clone().expect("Tools menu");
+        let i = m.items.iter().position(|s| s.ends_with("Show hints")).expect("Show hints");
+        d.step(format!("pick {}", m.items[i]));
+        d.app().menu = None;
+        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
+        d.frame();
+    };
+    let hover = |d: &mut Driver<Hosted>, name: &str| {
+        let p = d.app().root.path_of(name).unwrap_or_else(|| panic!("{name}"));
+        let (x, y) = d.centre(&p);
+        d.step(format!("hover {name}"));
+        d.move_to(x, y);
+        let t = d.app().tooltip.as_ref().map(|t| t.text.clone());
+        d.move_to(x, y + 300.0);
+        t
+    };
+    assert!(hover(&mut d, "PlayButton").is_some(), "the Play button's hint shows");
+    toggle(&mut d);
+    assert_eq!(hover(&mut d, "PlayButton"), None, "no hint with hints off");
+    assert!(hover(&mut d, "GlobalGain").is_some_and(|t| t.contains(':')), "the master knob still reads out its value");
+    toggle(&mut d);
+    assert!(hover(&mut d, "PlayButton").is_some(), "hints back on");
+    d.key(Key::Named("Escape"));
+    d.assert_clean();
+}
+
 /// Dreist #172: Tools › Keep slice info in the settings folder, picked
 /// from the menu (each frame checked), shows its check mark; the slicer's
 /// Done then saves into that folder, not next to the sample.

@@ -57,7 +57,7 @@ impl Editor {
     pub(crate) fn update_tooltip(&mut self, path: &[usize]) {
         let found = (0..=path.len()).rev().find_map(|n| self.tooltip_text(&path[..n]).map(|t| (n, t)));
         match found {
-            Some((n, (text, pos))) => {
+            Some((n, (text, pos))) if self.hints_shown() || self.shows_values(&path[..n]) => {
                 let anchor = path[..n].to_vec();
                 let text = if self.on_modulation_part(&anchor) { transmod_label(&text) } else { text };
                 // [re:17719e]: the
@@ -75,8 +75,17 @@ impl Editor {
                     None => self.app.set_tooltip(&anchor, &text, pos),
                 }
             }
-            None => self.app.hide_tooltip(),
+            _ => self.app.hide_tooltip(),
         }
+    }
+
+    /// The control's tooltip reads out a value (kept with hints off): knobs,
+    /// sliders and value boxes, and the grids and wave displays, whose
+    /// tooltips give the step or marker under the pointer.
+    fn shows_values(&self, path: &[usize]) -> bool {
+        self.app.ctrl(path).is_some_and(|c| {
+            matches!(c.class.as_str(), "CtrlKnob" | "CtrlTransmodKnob" | "CtrlSlider" | "CtrlTransmodSlider" | "CtrlValueBox") || ["Grid", "Wave", "Graph"].iter().any(|k| c.overload.contains(k))
+        })
     }
 
     /// Whether the pointer is over the part of a transmod control that edits

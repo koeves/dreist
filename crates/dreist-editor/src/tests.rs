@@ -4739,6 +4739,47 @@ fn tools_menu_toggles_keeping_slice_info_in_the_settings_folder() {
     assert!(!ed.modals.options.bool(options::SLICE_INFO_OPTION, true));
 }
 
+/// Dreist #196: Tools › Show hints (on by default) turned off hides the
+/// tooltips that only name a control, and keeps the value readouts.
+#[test]
+fn tools_menu_turns_hints_off() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, true);
+    ed.sync();
+    let tb = ed.app.root.path_of("ToolButton").unwrap();
+    let open = |ed: &mut Editor| {
+        ed.handle(&UiEvent::Clicked { path: tb.clone(), name: "ToolButton".into(), id: 0, on: false });
+        ed.app.menu.take().unwrap().items
+    };
+    let hover = |ed: &mut Editor, name: &str| -> Option<String> {
+        let path = ed.app.root.path_of(name).unwrap();
+        let (x, y) = ed.app.origin(&path);
+        let c = ed.app.ctrl(&path).unwrap();
+        let (cx, cy) = (x as f32 + c.rect.w as f32 / 2.0, y as f32 + c.rect.h as f32 / 2.0);
+        for ev in ed.app.mouse_move(cx, cy) {
+            ed.handle(&ev);
+        }
+        let t = ed.app.tooltip_target();
+        ed.handle(&UiEvent::ToolTip { path: t });
+        ed.app.tooltip.as_ref().map(|t| t.text.clone())
+    };
+    let items = open(&mut ed);
+    let i = items.iter().position(|s| s.ends_with("Show hints")).expect("menu item");
+    assert_eq!(items[i], "✓ Show hints", "on by default");
+    assert!(hover(&mut ed, "PlayButton").is_some(), "a button's hint shows");
+    assert!(hover(&mut ed, "StepLengthCombo").is_some(), "a help text shows");
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    assert!(!ed.modals.options.bool(crate::editor::tools_menu::HINTS_OPTION, true));
+    assert_eq!(open(&mut ed)[i], "Show hints");
+    assert_eq!(hover(&mut ed, "PlayButton"), None, "button hints are gone");
+    assert_eq!(hover(&mut ed, "StepLengthCombo"), None, "help texts are gone");
+    for name in ["GlobalGain", "AmpEnvHold"] {
+        assert!(hover(&mut ed, name).is_some_and(|t| t.contains(':')), "{name} still reads out its value");
+    }
+    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    assert!(hover(&mut ed, "PlayButton").is_some(), "back on");
+}
+
 /// With the option on, the slicer's Done saves to the settings folder and
 /// reads that copy back; the sample's folder stays as it was (#172).
 #[test]
