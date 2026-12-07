@@ -147,8 +147,8 @@ impl Editor {
         if let Some(par) = self.inspector.layer_param_at(path, name) {
             let e = self.model.engine;
             let mut label = crate::transmod::camel_words(par.enum_name());
-            // #200: what the hold does, while hovering.
-            if matches!(par, dreist_formats::LayerParam::AmpEnvHold | dreist_formats::LayerParam::FreeEnvHold) && !self.app.dragging {
+            // #200: what the hold does, while hovering with hints on.
+            if matches!(par, dreist_formats::LayerParam::AmpEnvHold | dreist_formats::LayerParam::FreeEnvHold) && !self.app.dragging && self.hints_shown() {
                 label.push_str(hold_note(&layer_mode(&self.model)));
             }
             if c.class == "CtrlButton" || c.class == "CtrlPopupButton" {
@@ -229,7 +229,7 @@ impl Editor {
         if c.overload == "LayerWaveDisplay" {
             let (ox, oy) = self.app.origin(path);
             let (mx, my) = self.app.mouse_pos();
-            return self.inspector.wave_tooltip(&self.app, &self.model, path, mx - ox as f32, my - oy as f32).map(|t| (t, Pos::Below));
+            return self.inspector.wave_tooltip(&self.app, &self.model, path, mx - ox as f32, my - oy as f32, self.hints_shown()).map(|t| (t, Pos::Below));
         }
         if c.overload == "PatternGraph" {
             let ox = self.app.origin(path).0 as f32;

@@ -4018,6 +4018,11 @@ fn hold_tooltips_explain_the_hold() {
     let (tip, _) = ed.tooltip_text(&path).expect("a readout while dragging");
     ed.app.dragging = false;
     assert!(tip.starts_with("Amp Env Hold:") && !tip.contains('('), "{tip:?}");
+    // Dreist #196: with hints off the readout stays, without the note.
+    ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, false);
+    let (tip, _) = ed.tooltip_text(&path).expect("a readout with hints off");
+    ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, true);
+    assert!(tip.starts_with("Amp Env Hold:") && !tip.contains('('), "hints off: {tip:?}");
     // The other faders keep their plain names.
     let path = ed.app.root.path_of("AmpEnvDecay").unwrap();
     let (x, y) = ed.app.origin(&path);
@@ -5201,7 +5206,7 @@ fn envelope_handle_press_keeps_the_display() {
     ed.sync();
     let wp = path_of_overload(&ed.app.root, "LayerWaveDisplay").expect("layer wave display");
     let r = ed.app.ctrl(&wp).unwrap().rect;
-    let tip = |ed: &Editor, x: f32, y: f32| ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, x, y).filter(|t| t.contains("Envelope"));
+    let tip = |ed: &Editor, x: f32, y: f32| ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, x, y, true).filter(|t| t.contains("Envelope"));
     let mut handles = Vec::new();
     for yi in (0..r.h).step_by(2) {
         for xi in (0..r.w).step_by(2) {

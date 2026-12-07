@@ -369,7 +369,7 @@ fn envelope_attack_meets_its_handle() {
         for yi in 0..r.h {
             for xi in 0..r.w {
                 let ed = &d.s.ed;
-                if ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, xi as f32, yi as f32).is_some_and(|t| t.starts_with("Amp Envelope Attack")) {
+                if ed.inspector.wave_tooltip(&ed.app, &ed.model, &wp, xi as f32, yi as f32, true).is_some_and(|t| t.starts_with("Amp Envelope Attack")) {
                     hit.push((xi, yi));
                 }
             }
