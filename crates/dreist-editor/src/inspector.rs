@@ -377,13 +377,15 @@ impl Inspector {
             let (ay, ah) = geo.area(amp, self.env_visible)?;
             let sustain_shown = env_handles(model, e, p, l, amp, &mode, &geo, ay, ah).iter().any(|(i, _)| *i == 2);
             let curve = |i: usize| (v(i) * 200.0 - 100.0) as i64;
+            // #200: what the hold does, while hovering.
+            let hold_note = if app.dragging { "" } else { crate::tooltips::hold_note(&mode) };
             let stage = match k {
                 0 => format!("Attack: {:.2} sec", secs(0, 10.0)),
                 1 if !sustain_shown => format!("Decay: {:.2} sec, Sustain: {sus:03}%", secs(1, 10.0)),
                 1 => format!("Decay: {:.2} sec", secs(1, 10.0)),
                 2 => format!("Sustain: {sus:03}%"),
-                3 if !sustain_shown => format!("Hold{}: {:.2} sec, Sustain: {sus:03}%", crate::tooltips::HOLD_NOTE, secs(3, 60.0)),
-                3 => format!("Hold{}: {:.2} sec", crate::tooltips::HOLD_NOTE, secs(3, 60.0)),
+                3 if !sustain_shown => format!("Hold{}: {:.2} sec, Sustain: {sus:03}%", hold_note, secs(3, 60.0)),
+                3 => format!("Hold{}: {:.2} sec", hold_note, secs(3, 60.0)),
                 4 => format!("Release: {:.2} sec", secs(4, 15.0)),
                 5 => format!("Attack Curve: {:+3}%", curve(5)),
                 6 => format!("Decay Curve: {:+3}%", curve(6)),

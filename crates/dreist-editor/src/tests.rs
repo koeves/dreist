@@ -3964,6 +3964,16 @@ fn hold_tooltips_explain_the_hold() {
         let tip = ed.app.tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
         assert!(tip.contains(want) && tip.contains(" sec"), "{name}: {tip:?}");
     }
+    // The note follows the layer's playback mode, and a drag reads out
+    // the value alone.
+    use crate::tooltips::hold_note;
+    assert!(hold_note("OneShotLengthBound").contains("full level"));
+    assert!(hold_note("Gated").contains("not used") && hold_note("Looping").contains("not used"));
+    let path = ed.app.root.path_of("AmpEnvHold").unwrap();
+    ed.app.dragging = true;
+    let (tip, _) = ed.tooltip_text(&path).expect("a readout while dragging");
+    ed.app.dragging = false;
+    assert!(tip.starts_with("Amp Env Hold:") && !tip.contains('('), "{tip:?}");
     // The other faders keep their plain names.
     let path = ed.app.root.path_of("AmpEnvDecay").unwrap();
     let (x, y) = ed.app.origin(&path);

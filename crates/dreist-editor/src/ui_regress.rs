@@ -115,7 +115,15 @@ fn hold_faders_explain_the_hold() {
         d.step(format!("hover {name}"));
         d.move_to(x, y);
         let tip = d.app().tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
-        assert!(tip.contains("Hold") && tip.contains(crate::tooltips::HOLD_NOTE), "{name}: {tip:?}");
+        let note = crate::tooltips::hold_note(&crate::tooltips::layer_mode(&d.s.ed.model));
+        assert!(tip.contains("Hold") && tip.contains(note), "{name}: {tip:?}");
+        // Dragging the fader reads out the value alone.
+        d.step(format!("drag {name}"));
+        d.press(dreist_gui::app::MouseButton::Left);
+        d.move_to(x, y - 20.0);
+        let tip = d.app().tooltip.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+        assert!(!tip.contains(note.trim()), "{name} while dragging: {tip:?}");
+        d.release(dreist_gui::app::MouseButton::Left);
         d.move_to(x, y + 200.0);
     }
     d.assert_clean();
