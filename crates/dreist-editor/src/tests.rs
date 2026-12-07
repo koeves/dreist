@@ -1674,7 +1674,7 @@ fn track_length_marker_drag_and_reset() {
     let w = ed.app.ctrl(&grid).unwrap().rect.w as f32;
     let lay = ed.pattern.as_ref().unwrap().layout(&ed.app, &ed.model).unwrap();
     let e = ed.model.engine;
-    let first = lay.first_track;
+    let first = lay.track(0);
     let mouse = |ed: &mut Editor, kind: MouseKind, x: f32, y: f32| ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y });
     ed.take_commands();
     // The full-length marker sits at the right edge.
@@ -4354,7 +4354,7 @@ fn step_drags_reach_the_whole_range() {
     let e = ed.model.engine;
     let cur = ed.model.current_pattern(e);
     let (t, s) = (1usize, 5usize);
-    let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(t) + lay.row_h / 2.0);
+    let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(lay.row_of(t)) + lay.row_h / 2.0);
     let mouse = |ed: &mut Editor, kind: MouseKind, y: f32| ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y });
     for l in [lane::VELOCITY, lane::REPEATS] {
         ed.model.pattern_view[e].drag_lane = l;
@@ -4390,7 +4390,7 @@ fn selected_step_drags_reach_the_whole_range() {
     ed.model.pattern_view[e].drag_lane = lane::VELOCITY;
     // The bottom row: a drag down leaves the grid at once.
     let row = lay.tracks - 1;
-    let t = lay.first_track + row;
+    let t = lay.track(row);
     let at = |s: usize| (lay.step_x(s) + 2.0, lay.row_y(row) + lay.row_h / 2.0);
     let mouse = |ed: &mut Editor, kind: MouseKind, (x, y): (f32, f32)| ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y });
     for s in [3, 5] {
@@ -4431,7 +4431,7 @@ fn selection_drags_move_and_alt_copies() {
     let e = ed.model.engine;
     let cur = ed.model.current_pattern(e);
     let mouse = |ed: &mut Editor, kind: MouseKind, t: usize, s: usize| {
-        let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(t) + 2.0);
+        let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(lay.row_of(t)) + 2.0);
         ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y })
     };
     let on = |ed: &Editor| -> Vec<(usize, usize)> {
@@ -4473,7 +4473,7 @@ fn step_context_menu() {
     let e = ed.model.engine;
     let cur = ed.model.current_pattern(e);
     let mouse = |ed: &mut Editor, kind: MouseKind, t: usize, s: usize| {
-        let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(t) + 2.0);
+        let (x, y) = (lay.step_x(s) + 2.0, lay.row_y(lay.row_of(t)) + 2.0);
         ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x, y })
     };
     mouse(&mut ed, MouseKind::Down, 0, 4);
@@ -5175,6 +5175,56 @@ fn envelope_handle_press_keeps_the_display() {
     ed.handle(&UiEvent::Mouse { path: wp.clone(), overload: "LayerWaveDisplay".into(), kind: MouseKind::Up, x, y });
 }
 
+/// Dreist #198: the pattern grid lists the bank's pads bottom-up, the
+/// first pad on the bottom row ([re:3fa719] [re:a0c126]), with an opened
+/// track's graph rows right below it, the last lane nearest ([re:df544e]).
+#[test]
+fn pattern_rows_list_the_first_pad_at_the_bottom() {
+    use dreist_gui::app::MouseKind;
+    let Some(mut ed) = blank_editor() else { return };
+    let (first, count) = ed.model.visible_pads();
+    let lay = ed.pattern.as_ref().unwrap().layout(&ed.app, &ed.model).unwrap();
+    assert_eq!(lay.tracks, count, "the bank fits");
+    assert_eq!((lay.track(0), lay.track(count - 1)), (first + count - 1, first), "highest pad on top, first pad at the bottom");
+    let bottom = lay.row_y(count - 1) + 2.0;
+    assert_eq!(lay.hit(lay.step_x(3) + 2.0, bottom), Some((first, 3)));
+    assert_eq!(lay.hit(lay.step_x(3) + 2.0, lay.row_y(0) + 2.0), Some((first + count - 1, 3)));
+    // A press on the bottom row sets the first pad's step.
+    let grid = ed.app.root.path_of("PatternGrid").unwrap();
+    for kind in [MouseKind::Down, MouseKind::Up] {
+        ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind, x: lay.step_x(3) + 2.0, y: bottom });
+    }
+    let e = ed.model.engine;
+    let cur = ed.model.current_pattern(e);
+    assert!(ed.model.pattern(e, cur).tracks[first].steps[3].on);
+    assert!(!ed.model.pattern(e, cur).tracks[first + count - 1].steps[3].on);
+    // The track controls follow: the bottom row is the first pad's.
+    ed.sync();
+    let mut tracks = Vec::new();
+    fn rows(c: &dreist_gui::ctrl::Ctrl, out: &mut Vec<(i32, usize)>) {
+        if let (Some(_), Some(t)) = (c.attr("trackRow"), c.attr("track").and_then(|t| t.parse().ok())) {
+            out.push((c.rect.y, t));
+        }
+        c.children.iter().for_each(|ch| rows(ch, out));
+    }
+    rows(&ed.app.root, &mut tracks);
+    tracks.sort();
+    assert_eq!(tracks.first().map(|r| r.1), Some(first + count - 1));
+    assert_eq!(tracks.last().map(|r| r.1), Some(first));
+    // MultiTrack: graph rows sit under their track, the last lane nearest.
+    let p = ed.pattern.as_mut().unwrap();
+    p.multi = true;
+    let top = first + count - 1;
+    let lanes = |t: usize| if t == top { vec![2, 5] } else { Vec::new() };
+    let lay = crate::pattern::GridLayout::compute_multi(&ed.model, &ed.model.pattern(e, cur), 800, 2000, &lanes);
+    let r = lay.row_of(top);
+    assert_eq!((r, lay.track(r)), (0, top));
+    let below: Vec<_> = lay.graphs.iter().map(|g| (g.track, g.slot, g.lane)).collect();
+    assert_eq!(below, vec![(top, 1, 5), (top, 0, 2)], "last lane nearest the track");
+    assert!(lay.graphs[0].y == lay.row_y(r) + lay.row_h, "graphs directly below their track");
+    assert_eq!((lay.track(r + 1), lay.row_y(r + 1)), (top - 1, lay.graphs[1].y + lay.graphs[1].h), "the next lower pad follows");
+}
+
 #[test]
 fn multitrack_scrolling_stops_at_the_last_track() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
@@ -5184,10 +5234,12 @@ fn multitrack_scrolling_stops_at_the_last_track() {
     ed.model.pattern_view[e].v_scroll = 15;
     let first = ed.model.visible_pads().0;
     let lay = ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400);
-    // 50 px rows: 8 fit, so the view starts at track 8 and ends at track 15.
-    assert_eq!(lay.first_track, first + 8);
+    // 50 px rows: 8 fit, so scrolling stops 8 rows down, with tracks 7 to
+    // 0 shown (the first pad at the bottom).
+    assert_eq!((lay.first_row, lay.first_track, lay.track(0), lay.track(7)), (8, first, first + 7, first));
     ed.model.pattern_view[e].v_scroll = 3;
-    assert_eq!(ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400).first_track, first + 3);
+    let lay = ed.pattern.as_ref().unwrap().layout_for(&ed.model, 800, 400);
+    assert_eq!((lay.first_row, lay.track(0), lay.track(7)), (3, first + 12, first + 5));
     // Everything fits: no scrolling.
     ed.model.pattern_view[e].v_zoom = 1.0;
     ed.model.pattern_view[e].v_scroll = 15;

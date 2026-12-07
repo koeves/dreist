@@ -260,7 +260,7 @@ fn step_drags_reach_the_whole_range() {
     let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
     let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
     let r = d.app().abs_rect(&grid);
-    let (t, s) = (lay.first_track + 1, lay.first_step + 4);
+    let (t, s) = (lay.track(1), lay.first_step + 4);
     let (x, y) = (r.x as f32 + lay.step_x(s) + 3.0, r.y as f32 + lay.row_y(1) + lay.row_h / 2.0);
     let e = d.s.ed.model.engine;
     let cur = d.s.ed.model.current_pattern(e);
@@ -288,7 +288,7 @@ fn selected_step_drags_reach_the_whole_range() {
     let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
     let r = d.app().abs_rect(&grid);
     let row = lay.tracks - 1;
-    let t = lay.first_track + row;
+    let t = lay.track(row);
     let at = |s: usize| (r.x as f32 + lay.step_x(lay.first_step + s) + 3.0, r.y as f32 + lay.row_y(row) + lay.row_h / 2.0);
     let e = d.s.ed.model.engine;
     let cur = d.s.ed.model.current_pattern(e);
@@ -509,6 +509,41 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     for _ in 0..3 {
         d.step("undo");
         d.cmd_key("z");
+    }
+}
+
+/// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
+/// bottom row sets the bank's first pad, one on the top row its highest,
+/// in Tracks and MultiTrack view, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn pattern_rows_run_bottom_up() {
+    use dreist_gui::app::MouseButton;
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        let grid = find(&mut d, "PatternGrid").expect("pattern grid");
+        let (first, count) = d.s.ed.model.visible_pads();
+        let e = d.s.ed.model.engine;
+        for multi in [false, true] {
+            d.step(format!("MultiTrack {multi}"));
+            d.s.ed.pattern.as_mut().unwrap().multi = multi;
+            d.s.ed.sync();
+            d.frame();
+            let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).expect("layout");
+            let r = d.app().abs_rect(&grid);
+            let step = if multi { 6 } else { 2 };
+            let at = |row: usize| (r.x as f32 + lay.step_x(step) + 2.0, r.y as f32 + lay.row_y(row) + 2.0);
+            let (bottom, top) = (lay.row_of(first), lay.row_of(first + count - 1));
+            assert_eq!((top, lay.track(top), lay.track(bottom)), (0, first + count - 1, first), "highest pad on top");
+            for (row, track) in [(bottom, first), (top, first + count - 1)] {
+                let (x, y) = at(row);
+                d.step(format!("click row {row} step {step}"));
+                d.click_at(x, y, MouseButton::Left);
+                let cur = d.s.ed.model.current_pattern(e);
+                assert!(d.s.ed.model.pattern(e, cur).tracks[track].steps[step].on, "row {row} sets track {track}");
+            }
+        }
+        d.assert_clean();
     }
 }
 
