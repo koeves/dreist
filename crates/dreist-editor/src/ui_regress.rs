@@ -135,6 +135,33 @@ fn pad_layer_menus_open_at_the_pointer() {
     d.assert_clean();
 }
 
+/// Dreist #199: dragging a step down past its row and out of the grid
+/// takes its velocity (and the pan lane) all the way to 0 and back up to
+/// full, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn step_drags_reach_the_whole_range() {
+    use dreist_engine::pattern::lane;
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
+    let r = d.app().abs_rect(&grid);
+    let (t, s) = (lay.first_track + 1, lay.first_step + 4);
+    let (x, y) = (r.x as f32 + lay.step_x(s) + 3.0, r.y as f32 + lay.row_y(1) + lay.row_h / 2.0);
+    let e = d.s.ed.model.engine;
+    let cur = d.s.ed.model.current_pattern(e);
+    for (l, name) in [(lane::VELOCITY, "velocity"), (dreist_formats::params::step_lane_index("Pan").expect("the pan lane"), "pan")] {
+        d.s.ed.model.pattern_view[e].drag_lane = l;
+        for (dy, want) in [(250.0f32, 0.0f32), (-250.0, 1.0)] {
+            d.step(format!("drag the {name} of a step {dy} px"));
+            d.drag((x, y), (x, y + dy), 25);
+            let v = d.s.ed.model.pattern(e, cur).tracks[t].steps[s].lanes[l];
+            assert!((v - want).abs() < 1e-4, "{name}: dragging {dy} px gives {v} (want {want})");
+        }
+    }
+    d.assert_clean();
+}
+
 /// Six short WAVs in a fresh folder.
 fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     let dir = std::env::temp_dir().join(format!("dreist-uiregress-{name}-{}", std::process::id()));
