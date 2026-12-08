@@ -323,7 +323,8 @@ fn selected_step_drags_reach_the_whole_range() {
 
 /// A selection move shows live while dragging, as in the original
 /// ([re:9a41d7]): the steps travel with the pointer, back to where they
-/// were when it returns, and the whole drag is one undo step.
+/// were when it returns, and the whole drag is one undo step. Shift on a
+/// step that is on selects it and drags it.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn selection_moves_show_while_dragging() {
@@ -365,6 +366,24 @@ fn selection_moves_show_while_dragging() {
     let sel: Vec<_> = d.s.ed.pattern.as_ref().unwrap().selection.iter().copied().collect();
     assert_eq!(sel, [(t, lay.first_step + 3), (t, lay.first_step + 5)]);
     assert_eq!(d.s.ed.history.labels(false).len(), undo + 1, "one undo step for the drag");
+    d.step("click an empty step: the selection clears");
+    let (x, y) = at(0);
+    d.click_at(x, y, MouseButton::Left);
+    assert!(d.s.ed.pattern.as_ref().unwrap().selection.is_empty());
+    assert_eq!(on(&mut d), [3, 5]);
+    d.step("Shift-drag one step that is not selected");
+    let (x, y) = at(5);
+    d.move_to(x, y);
+    d.app().mods.shift = true;
+    d.press(MouseButton::Left);
+    let sel: Vec<_> = d.s.ed.pattern.as_ref().unwrap().selection.iter().copied().collect();
+    assert_eq!(sel, [(t, lay.first_step + 5)], "Shift on a step selects it alone");
+    let (x, y) = at(7);
+    d.move_to(x, y);
+    assert_eq!(on(&mut d), [3, 7], "it moves with the pointer");
+    d.release(MouseButton::Left);
+    d.app().mods.shift = false;
+    assert_eq!(on(&mut d), [3, 7]);
     d.assert_clean();
 }
 

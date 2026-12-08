@@ -1568,8 +1568,10 @@ impl PatternPanel {
                     }
                     return false;
                 };
-                // Shift-drag: rubber-band selection of steps that are on.
-                if *kind == MouseKind::Down && app.mods.shift {
+                let on_now = pat.tracks.get(track).and_then(|t| t.steps.get(step)).is_some_and(|s| s.on);
+                // Shift-drag: rubber-band selection of steps that are on
+                // (Shift on a step that is on selects and drags it, below).
+                if *kind == MouseKind::Down && app.mods.shift && !on_now {
                     if !app.mods.cmd {
                         self.selection.clear();
                     }
@@ -1588,7 +1590,6 @@ impl PatternPanel {
                     }
                     return true;
                 }
-                let on_now = pat.tracks.get(track).and_then(|t| t.steps.get(step)).is_some_and(|s| s.on);
                 let drag_lane = model.pattern_view[e].drag_lane;
                 // [re:f32484] multi tool (tool 3).
                 let ctx = StepCtx { e, cur, drag_lane, pat: &pat, lay: &lay };
@@ -2181,11 +2182,23 @@ impl PatternPanel {
     #[allow(clippy::too_many_arguments)]
     fn selection_drag(&mut self, app: &App, model: &Model, ctx: &StepCtx, kind: MouseKind, track: usize, step: usize, y: f32, on_now: bool, out: &mut Vec<Command>) -> Option<bool> {
         match kind {
-            MouseKind::Down if on_now && !app.mods.shift && self.selection.contains(&(track, step)) => {
-                let lane = ctx.drag_lane;
-                let base = self.selection.iter().map(|&(t, s)| ((t, s), ctx.pat.tracks.get(t).and_then(|tr| tr.steps.get(s)).and_then(|st| st.lanes.get(lane).copied()).unwrap_or(0.0))).collect();
-                let start = (ctx.pat.clone(), self.selection.clone());
-                self.sel_drag = Some(SelDrag { from: (track, step), to: (track, step), y, copy: app.mods.alt, base, moving: None, start, shown: (0, 0, false) });
+            // Shift on a step that is on selects it (Cmd toggles it, else
+            // it replaces an unselected selection) and drags the selection
+            // ([re:9a41d7] selection press).
+            MouseKind::Down if on_now && app.mods.shift => {
+                if app.mods.cmd {
+                    if !self.selection.remove(&(track, step)) {
+                        self.selection.insert((track, step));
+                    }
+                } else if !self.selection.contains(&(track, step)) {
+                    self.selection.clear();
+                    self.selection.insert((track, step));
+                }
+                self.start_sel_drag(app, ctx, track, step, y);
+                Some(true)
+            }
+            MouseKind::Down if on_now && self.selection.contains(&(track, step)) => {
+                self.start_sel_drag(app, ctx, track, step, y);
                 Some(true)
             }
             MouseKind::Drag => {
@@ -2225,6 +2238,14 @@ impl PatternPanel {
             }
             _ => None,
         }
+    }
+
+    /// Starts a selection drag from a press on (track, step).
+    fn start_sel_drag(&mut self, app: &App, ctx: &StepCtx, track: usize, step: usize, y: f32) {
+        let lane = ctx.drag_lane;
+        let base = self.selection.iter().map(|&(t, s)| ((t, s), ctx.pat.tracks.get(t).and_then(|tr| tr.steps.get(s)).and_then(|st| st.lanes.get(lane).copied()).unwrap_or(0.0))).collect();
+        let start = (ctx.pat.clone(), self.selection.clone());
+        self.sel_drag = Some(SelDrag { from: (track, step), to: (track, step), y, copy: app.mods.alt, base, moving: None, start, shown: (0, 0, false) });
     }
 
     /// Shows a selection move live: the cells the previous move (`prev`)
