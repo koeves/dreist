@@ -238,7 +238,7 @@ fn filter_algorithm_and_type_menus() {
     let ty = ed.app.root.path_of("FilterType").unwrap();
     // Default 0.3: the SVF, lowpass.
     assert_eq!(ed.app.ctrl(&alg).unwrap().text, "SVF");
-    assert_eq!(ed.app.ctrl(&ty).unwrap().text, "L2");
+    assert_eq!(ed.app.ctrl(&ty).unwrap().text, "LPF 2 pole");
     let pick = |ed: &mut Editor, path: &[usize], name: &str, index: usize| {
         ed.take_commands();
         ed.handle(&UiEvent::Clicked { path: path.to_vec(), name: name.into(), id: 0, on: false });
@@ -255,7 +255,7 @@ fn filter_algorithm_and_type_menus() {
     let (n, sent) = pick(&mut ed, &ty, "FilterType", 2);
     assert_eq!(n, 10);
     assert_eq!(sent, vec![[dreist_formats::LayerParam::FilterType as u8 as f32, 2.0 / 9.0, 0.0]]);
-    assert_eq!(ed.app.ctrl(&ty).unwrap().text, "H2");
+    assert_eq!(ed.app.ctrl(&ty).unwrap().text, "HPF 2 pole");
     let (n, sent) = pick(&mut ed, &alg, "FilterAlgorithm", 2);
     assert_eq!(n, 4);
     assert_eq!(sent, vec![[dreist_formats::LayerParam::FilterAlgorithm as u8 as f32, 2.0 / 3.0, 0.0]]);

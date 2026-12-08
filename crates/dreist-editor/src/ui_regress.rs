@@ -512,6 +512,38 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     }
 }
 
+/// The layer filter Type menu and its closed box show the original's type
+/// names ("LPF 2 pole", not "L2") for the SVF and, after Algorithm, the
+/// other cores. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn filter_type_box_shows_the_long_names() {
+    use crate::popups::{MS20_TYPE_NAMES, SH101_TYPE_NAMES, SVF_TYPE_NAMES};
+    let Some(mut d) = driver(1.0) else { return };
+    let ty = d.app().root.path_of("FilterType").expect("filter type");
+    let alg = d.app().root.path_of("FilterAlgorithm").expect("filter algorithm");
+    assert_eq!(d.app().ctrl(&ty).unwrap().text, "LPF 2 pole");
+    for (a, names) in [(1usize, &SVF_TYPE_NAMES[..]), (0, &SH101_TYPE_NAMES[..]), (2, &MS20_TYPE_NAMES[..])] {
+        d.step(format!("algorithm {a}"));
+        d.click(&alg);
+        let m = d.app().menu.clone().expect("algorithm menu");
+        d.app().menu = None;
+        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "FilterAlgorithm".into(), index: a });
+        d.frame();
+        d.step("open the type menu");
+        d.click(&ty);
+        let m = d.app().menu.clone().expect("type menu");
+        assert_eq!(m.items.iter().map(String::as_str).collect::<Vec<_>>(), names);
+        d.app().menu = None;
+        let i = names.len() - 1;
+        d.step(format!("type {i}"));
+        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "FilterType".into(), index: i });
+        d.frame();
+        assert_eq!(d.app().ctrl(&ty).unwrap().text, names[i]);
+    }
+    d.assert_clean();
+}
+
 /// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
 /// bottom row sets the bank's first pad, one on the top row its highest,
 /// in Tracks and MultiTrack view, each frame checked.
