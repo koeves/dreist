@@ -1091,3 +1091,85 @@ fn browser_view_survives_a_new_window() {
     e.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A Sensitivity drag in the slicer with Auto load re-slices on every
+/// step but leaves the pads and the pattern until the release, as the
+/// original does ([re:3c6468]); each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_sensitivity_drag_loads_the_pads_on_release() {
+    let (dir, _) = samples("sensitivity-drag");
+    let f = dir.join("loop.wav");
+    let v: Vec<f32> = (0..44100 * 2)
+        .map(|k| {
+            let ph = k % 5512;
+            (k as f32 * 0.07).sin() * (-(ph as f32) / 600.0).exp() * (0.3 + 0.7 * ((k / 5512) % 3) as f32 / 2.0)
+        })
+        .collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.s.ed.browser.as_mut().expect("browser").auto_load = true;
+    d.step("open the slicer with Auto load");
+    assert!(d.s.ed.open_slicer(&f));
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(600) {
+        for ev in d.app().animate() {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let sl = d.app().root.path_of("Sensitivity").expect("slider");
+    let r = d.app().abs_rect(&sl);
+    let y = r.y as f32 + r.h as f32 / 2.0;
+    let pads = |d: &Driver<Hosted>| (0..16).filter(|&p| d.s.ed.model.layer(0, p, 0).valid).count();
+    d.step("press the Sensitivity slider and drag it");
+    d.move_to(r.x as f32 + 2.0, y);
+    d.press(dreist_gui::app::MouseButton::Left);
+    let before = pads(&d);
+    let mut moved = false;
+    for k in 1..=10 {
+        d.move_to(r.x as f32 + 2.0 + (r.w as f32 - 4.0) * k as f32 / 10.0, y);
+        moved |= d.s.ed.slicer.pending();
+        assert_eq!(pads(&d), before, "no pad loads while the slider is held (step {k})");
+    }
+    assert!(moved, "the drag changed the slices");
+    d.step("release the slider");
+    d.release(dreist_gui::app::MouseButton::Left);
+    d.frame();
+    assert!(!d.s.ed.slicer.pending(), "the release loads the pads");
+    assert_eq!(pads(&d), d.s.ed.slicer.slices.len().min(16), "the pads hold the slices after the release");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The slicer's Tools buttons sit on the panel with 1 px gaps and no
+/// frame around the group ([re:14f4ec]).
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_tools_have_no_frame() {
+    let (dir, files) = samples("tools-frame");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer");
+    assert!(d.s.ed.open_slicer(&files[1]));
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(600) {
+        for ev in d.app().animate() {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let g = d.app().root.path_of("ToolsButton").expect("tools");
+    let r = d.app().abs_rect(&g);
+    let last = d.app().ctrl(&g).and_then(|c| c.children.last()).map(|c| c.rect.x + c.rect.w).expect("buttons");
+    let pm = d.s.ed.render_frame(1.0).clone();
+    let px = |x: i32, y: i32| pm.pixel(x as u32, y as u32).map(|p| (p.red(), p.green(), p.blue()));
+    let bg = px(r.x - 3, r.y + r.h / 2);
+    for gap in [20, 41, 62] {
+        assert_eq!(px(r.x + gap, r.y + r.h / 2), bg, "the gap at {gap} shows the panel");
+    }
+    assert_eq!(px(r.x + last + 1, r.y + r.h / 2), bg, "nothing past the last button");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}

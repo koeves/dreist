@@ -624,8 +624,18 @@ impl Slicer {
                 _ => key,
             };
         }
-        self.flush(model, out);
+        // As in the original, a slider or marker drag only re-slices and
+        // redraws; the pads and the pattern follow on release
+        // ([re:3c6468] [re:741689]).
+        if !app.pressing() {
+            self.flush(model, out);
+        }
         r
+    }
+
+    /// Auto load has changes waiting for the release of a drag.
+    pub fn pending(&self) -> bool {
+        self.open && self.auto_load && self.dirty
     }
 
     /// With Auto load, extract what changed to the pads and the pattern.
@@ -1214,20 +1224,46 @@ impl Slicer {
                     p.line(x, top, x, h, s.colour("WaveDisplayStyle", "colPlaybackMarker", Colour::WHITE), 1.0);
                 }
                 let line = s.colour("WaveDisplayStyle", "colBorder", Colour::rgba(40, 40, 40, 255));
+                let outline = Colour::rgba(100, 100, 100, 255);
+                // The heads of unselected, unlocked slices go in one fill and
+                // one outline path: a long sample has hundreds, and a path
+                // each made every repaint (a Sensitivity drag) slow.
+                let (mut fills, mut outlines) = (dreist_gui::tiny_skia::PathBuilder::new(), dreist_gui::tiny_skia::PathBuilder::new());
+                let tri = |pb: &mut dreist_gui::tiny_skia::PathBuilder, hx: f32, hy: f32| {
+                    pb.move_to(hx, hy);
+                    pb.line_to(hx + 12.0, hy);
+                    pb.line_to(hx + 6.0, hy + 10.0);
+                    pb.close();
+                };
+                let mut on_top = Vec::new();
                 for (i, sl) in self.slices.iter().enumerate() {
                     if sl.deleted || sl.start < v0 || sl.start >= v1 {
                         continue;
                     }
                     let x = self.x_of(sl.start, w).floor() + 0.5;
                     p.line(x, top, x, h, line, 1.0);
-                    let head = if self.selected == Some(i) { YELLOW } else { SLATE };
                     let (hx, hy) = (x - 6.0, top);
-                    if sl.locked {
+                    if sl.locked || self.selected == Some(i) {
+                        on_top.push((i, hx, hy));
+                    } else {
+                        tri(&mut fills, hx, hy);
+                        tri(&mut outlines, hx, hy);
+                    }
+                }
+                if let Some(path) = fills.finish() {
+                    p.fill_path(&path, SLATE);
+                }
+                if let Some(path) = outlines.finish() {
+                    p.stroke_path(&path, outline, 1.0);
+                }
+                for (i, hx, hy) in on_top {
+                    let head = if self.selected == Some(i) { YELLOW } else { SLATE };
+                    if self.slices[i].locked {
                         p.fill_rect(RectF::new(hx + 1.5, hy + 5.0, 9.0, 6.0), head);
                         p.stroke_rect(RectF::new(hx + 3.5, hy + 1.0, 5.0, 5.0), head, 1.0);
                     } else {
                         p.fill_polygon(&[(hx, hy), (hx + 12.0, hy), (hx + 6.0, hy + 10.0)], head);
-                        p.polyline(&[(hx, hy), (hx + 12.0, hy), (hx + 6.0, hy + 10.0), (hx, hy)], Colour::rgba(100, 100, 100, 255), 1.0);
+                        p.polyline(&[(hx, hy), (hx + 12.0, hy), (hx + 6.0, hy + 10.0), (hx, hy)], outline, 1.0);
                     }
                 }
                 true
