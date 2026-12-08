@@ -106,6 +106,8 @@ impl Inspector {
 impl crate::Editor {
     /// Per frame: repaint waveforms decoded in the background.
     pub fn poll_waveforms(&mut self) -> bool {
+        self.end_cancelled_rename();
+        self.tick_undo_popup();
         // Every frame: a slicer drag released without an event (nothing
         // changed on release) still extracts to the pads.
         if self.slicer.pending() && !self.app.pressing() {
