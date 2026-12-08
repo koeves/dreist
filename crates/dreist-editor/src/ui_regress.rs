@@ -512,6 +512,52 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     }
 }
 
+/// Layer Mixer effects: an empty chain shows six Add slots as in the
+/// original; adding an effect from the fourth puts it in slot 3, each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn effect_chain_shows_six_slots() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.s.ed.model.editor_tab = 3;
+    d.s.ed.sync();
+    d.frame();
+    let mg = d.s.ed.app.root.path_of("ModeGroup").expect("mode group");
+    let last = d.app().ctrl(&mg).unwrap().children.len() - 1;
+    d.step("Effects mode");
+    d.click(&[mg, vec![last]].concat());
+    let adds = |d: &mut Driver<Hosted>| {
+        let mut v = Vec::new();
+        fn rec(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if c.attr("emptySlot").is_some() {
+                if let Some(i) = c.children.iter().position(|k| k.name == "AddButton") {
+                    out.push([path.clone(), vec![i]].concat());
+                }
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                rec(k, path, out);
+                path.pop();
+            }
+        }
+        rec(&d.app().root, &mut Vec::new(), &mut v);
+        v.retain(|p| d.app().shown(p));
+        v
+    };
+    let a = adds(&mut d);
+    assert_eq!(a.len(), 6, "six slots");
+    d.step("Add in the fourth slot");
+    d.click(&a[3]);
+    pick_menu(&mut d, "Distortion ▸");
+    pick_menu(&mut d, "");
+    let e = d.s.ed.model.engine;
+    let t = crate::fxchain::Target::Layer(e, d.s.ed.model.pad[e], d.s.ed.model.layer[e]);
+    assert_eq!(crate::fxchain::effects(&d.s.ed.model, t).iter().map(|f| f.0).collect::<Vec<_>>(), [3]);
+    d.frame();
+    assert_eq!(adds(&mut d).len(), 5);
+    d.assert_clean();
+}
+
 /// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
 /// bottom row sets the bank's first pad, one on the top row its highest,
 /// in Tracks and MultiTrack view, each frame checked.
