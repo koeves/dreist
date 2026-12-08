@@ -339,6 +339,12 @@ impl Slicer {
         (self.analysis.start, self.analysis.end)
     }
 
+    /// The shown part of the file (first frame, end frame).
+    #[cfg(test)]
+    pub fn view(&self) -> (u32, u32) {
+        self.view
+    }
+
     /// Zoom slider thumb (x, width) in a track `tw` wide: start and size as
     /// fractions of the file ([re:214f77]).
     fn zoom_thumb(&self, tw: f32) -> (f32, f32) {
@@ -356,6 +362,23 @@ impl Slicer {
     /// size = max(width / w, minimum).
     fn set_zoom_from_thumb(&mut self, x: f32, w: f32, tw: f32) {
         self.view = zoom_view(x, w, tw, self.frames(), self.min_zoom_proportion());
+    }
+
+    /// Zoom by `factor` (2 in, 0.5 out) about `anchor`, a place in the
+    /// file as a fraction ([re:5b0e7c]): the new size is the old one over
+    /// the factor, at least one frame per pixel of the zoom slider `tw`
+    /// wide, and the start moves by the size change times the anchor.
+    fn zoom_about(&mut self, factor: f32, anchor: f32, tw: f32) {
+        let n = self.frames().max(1) as f32;
+        let (a, b) = self.view;
+        let (start, size) = (a as f32 / n, b.saturating_sub(a) as f32 / n);
+        let new = (size / factor).max(tw / n);
+        let start = start + (size - new) * anchor;
+        // The slider keeps the size within its minimum and the file, and the
+        // start within the file ([re:5b0e7c]).
+        let new = new.clamp(self.min_zoom_proportion(), 1.0);
+        let start = start.clamp(0.0, 1.0 - new);
+        self.view = zoom_view(start * tw, new * tw, tw, self.frames(), self.min_zoom_proportion());
     }
 
     fn frames(&self) -> u32 {
@@ -1046,6 +1069,25 @@ impl Slicer {
                 let (tx, thw) = self.zoom_thumb(tw);
                 let nx = (tx + if *dy > 0.0 { 5.0 } else { -5.0 }).clamp(0.0, (tw - thw).max(0.0));
                 self.set_zoom_from_thumb(nx, thw, tw);
+                true
+            }
+            // Mouse wheel over the waveform [re:5b0e7c]: zoom in (up) or out
+            // (down) by 2 about the pointer's place in the file; with Shift
+            // (or a sideways scroll) the view scrolls as the zoom slider's
+            // wheel does.
+            UiEvent::Wheel { path, overload, dy, dx } if self.mine(path) && overload == "SliceWaveEditor" => {
+                let Some(zs) = self.overlay.as_ref().and_then(|o| app.ctrl(o).and_then(|c| by_overload(c, "WaveDisplayZoomSlider")).map(|p| [o.clone(), p].concat())) else { return false };
+                let tw = app.ctrl(&zs).map(|c| c.rect.w as f32).unwrap_or(1.0).max(1.0);
+                if *dx != 0.0 {
+                    let (tx, thw) = self.zoom_thumb(tw);
+                    let nx = (tx + if *dx > 0.0 { 5.0 } else { -5.0 }).clamp(0.0, (tw - thw).max(0.0));
+                    self.set_zoom_from_thumb(nx, thw, tw);
+                } else {
+                    let r = app.abs_rect(path);
+                    let x = app.mouse_pos().0 - r.x as f32;
+                    let anchor = self.frame_at(x, r.w as f32) as f32 / self.frames().max(1) as f32;
+                    self.zoom_about(if *dy > 0.0 { 2.0 } else { 0.5 }, anchor, tw);
+                }
                 true
             }
             UiEvent::Mouse { path, .. } | UiEvent::Wheel { path, .. } => self.mine(path),
