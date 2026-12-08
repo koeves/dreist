@@ -69,9 +69,20 @@ impl Editor {
                 };
                 match acts.get(*index).copied().unwrap_or(EngineAction::None) {
                     EngineAction::Rename => {
-                        let Some(c) = self.app.ctrl(&path).cloned() else { return true };
-                        let rect = dreist_gui::Rect::new(c.rect.x + c.rect.w / 2 - 75, c.rect.y + c.rect.h / 2 - 10, 150, 20);
-                        self.app.open_edit_box(&path[..path.len() - 1], ENGINE_NAME_EDIT, rect, self.model.engine_name(e));
+                        // The box sits over the engine's button, in the row
+                        // of engines (an engine's own cell would clip it),
+                        // above the buttons.
+                        let Some(base) = self.header.selectors.clone() else { return true };
+                        let (Some(c), Some(row)) = (self.app.ctrl(&path).cloned(), self.app.ctrl(&base).map(|r| r.rect)) else { return true };
+                        let (ox, oy) = self.app.origin(&path);
+                        let (bx, by) = self.app.origin(&base);
+                        let (w, h) = (150.min(row.w), 20);
+                        let x = (ox - bx + c.rect.w / 2 - w / 2).clamp(0, (row.w - w).max(0));
+                        let y = (oy - by + c.rect.h / 2 - h / 2).clamp(0, (row.h - h).max(0));
+                        self.app.open_edit_box(&base, ENGINE_NAME_EDIT, dreist_gui::Rect::new(x, y, w, h), self.model.engine_name(e));
+                        if let Some(b) = self.app.root.path_of(ENGINE_NAME_EDIT).and_then(|p| self.app.ctrl_mut(&p)) {
+                            b.zorder = i16::MAX;
+                        }
                         self.engine_rename = Some(e);
                     }
                     EngineAction::Cut | EngineAction::Copy => {

@@ -547,6 +547,45 @@ fn pattern_rows_run_bottom_up() {
     }
 }
 
+/// Rename engine: the name box opens whole over the engine (not clipped by
+/// its cell nor drawn under its buttons) and shows the text as it is
+/// typed; Enter renames the engine.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn engine_rename_box_shows_the_typing() {
+    use crate::editor::engine_menu::ENGINE_NAME_EDIT;
+    use dreist_gui::keys::Key;
+    for e in [0usize, 1, 7] {
+        let Some(mut d) = driver(1.0) else { return };
+        let base = d.s.ed.header.selectors.clone().expect("engine selectors");
+        let cell = [base.clone(), vec![e]].concat();
+        let b = d.app().ctrl(&cell).and_then(|c| c.children.iter().position(|k| k.name == "EngineSelectionButton")).expect("selector");
+        let button = [cell, vec![b]].concat();
+        d.step(format!("right click engine {}", e + 1));
+        d.right_click(&button);
+        let m = d.app().menu.clone().expect("engine menu");
+        d.app().menu = None;
+        d.step("Rename engine");
+        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "EngineSelectionButton".into(), index: 0 });
+        d.frame();
+        d.type_text("Kit");
+        d.frame();
+        let edit = d.app().root.path_of(ENGINE_NAME_EDIT).expect("name box");
+        let r = d.app().abs_rect(&edit);
+        let win = d.app().root.rect;
+        assert!(r.x >= 0 && r.x + r.w <= win.w, "inside the window: {r:?}");
+        for x in [r.x + 3, r.x + r.w / 2, r.x + r.w - 3] {
+            assert_eq!(d.app().hit(x as f32, (r.y + r.h / 2) as f32), edit, "the box is on top at x {x}");
+        }
+        assert!(d.app().ctrl(&edit).is_some_and(|c| c.text.ends_with("Kit")), "the typing shows");
+        d.key(Key::Named("Enter"));
+        d.frame();
+        assert!(d.s.ed.model.engine_name(e).ends_with("Kit"));
+        assert!(d.app().root.path_of(ENGINE_NAME_EDIT).is_none());
+        d.assert_clean();
+    }
+}
+
 /// Window size (`None`: the editor's own), display scale, UI scale.
 type Config = (Option<(i32, i32)>, f32, i32);
 
