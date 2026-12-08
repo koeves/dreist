@@ -69,19 +69,21 @@ impl Editor {
                 };
                 match acts.get(*index).copied().unwrap_or(EngineAction::None) {
                     EngineAction::Rename => {
-                        // The box sits over the engine's button, in the row
-                        // of engines (an engine's own cell would clip it),
-                        // above the buttons.
-                        let Some(base) = self.header.selectors.clone() else { return true };
-                        let (Some(c), Some(row)) = (self.app.ctrl(&path).cloned(), self.app.ctrl(&base).map(|r| r.rect)) else { return true };
-                        let (ox, oy) = self.app.origin(&path);
-                        let (bx, by) = self.app.origin(&base);
-                        let (w, h) = (150.min(row.w), 20);
-                        let x = (ox - bx + c.rect.w / 2 - w / 2).clamp(0, (row.w - w).max(0));
-                        let y = (oy - by + c.rect.h / 2 - h / 2).clamp(0, (row.h - h).max(0));
-                        self.app.open_edit_box(&base, ENGINE_NAME_EDIT, dreist_gui::Rect::new(x, y, w, h), self.model.engine_name(e));
+                        // The name is edited in place, in the engine's
+                        // circle, with the label's own look: no box over the
+                        // engines (the original draws one; the user chose
+                        // none).
+                        let cell = path[..path.len() - 1].to_vec();
+                        let Some(label) = self.app.ctrl(&cell).and_then(|c| c.find("NameLabel")).cloned() else { return true };
+                        self.app.open_edit_box(&cell, ENGINE_NAME_EDIT, label.rect, self.model.engine_name(e));
                         if let Some(b) = self.app.root.path_of(ENGINE_NAME_EDIT).and_then(|p| self.app.ctrl_mut(&p)) {
+                            b.style = label.style.clone();
+                            b.set_attr("optEditInPlace", "true".into());
                             b.zorder = i16::MAX;
+                        }
+                        // The label's own text hides while it is edited.
+                        if let Some(l) = self.app.ctrl_mut(&cell).and_then(|c| c.find_mut("NameLabel")) {
+                            l.visible = false;
                         }
                         self.engine_rename = Some(e);
                     }
@@ -138,11 +140,8 @@ impl Editor {
                 }
                 true
             }
-            UiEvent::TextCommitted { path, name, text } if name == ENGINE_NAME_EDIT => {
-                let parent = path[..path.len() - 1].to_vec();
-                if let Some(c) = self.app.ctrl_mut(&parent) {
-                    c.children.retain(|k| k.name != ENGINE_NAME_EDIT);
-                }
+            UiEvent::TextCommitted { name, text, .. } if name == ENGINE_NAME_EDIT => {
+                self.close_engine_rename();
                 if let Some(e) = self.engine_rename.take() {
                     let t: String = text.trim().chars().take(63).collect();
                     self.model.engine_mut(e).set("Name", t);
@@ -150,6 +149,30 @@ impl Editor {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Take the in-place engine name edit away and show the label again
+    /// (after a commit, or once Escape or a click elsewhere ended it).
+    pub(crate) fn close_engine_rename(&mut self) {
+        let Some(path) = self.app.root.path_of(ENGINE_NAME_EDIT) else { return };
+        let cell = path[..path.len() - 1].to_vec();
+        let r = self.app.abs_rect(&cell);
+        if let Some(c) = self.app.ctrl_mut(&cell) {
+            c.children.retain(|k| k.name != ENGINE_NAME_EDIT);
+            if let Some(l) = c.find_mut("NameLabel") {
+                l.visible = true;
+            }
+        }
+        self.app.invalidate_rect(r);
+    }
+
+    /// Escape (or a commit elsewhere) ended the engine name edit without a
+    /// commit here: the label comes back unchanged.
+    pub(crate) fn end_cancelled_rename(&mut self) {
+        if self.engine_rename.is_some() && !self.app.is_editing() {
+            self.engine_rename = None;
+            self.close_engine_rename();
         }
     }
 

@@ -207,6 +207,8 @@ pub struct Editor {
     /// "Reset all engines" confirmation; the engine being renamed.
     engine_menu: Option<(Vec<usize>, usize, Vec<EngineAction>)>,
     engine_rename: Option<usize>,
+    /// When the undo / redo popup showed.
+    undo_popup: Option<std::time::Instant>,
     /// An open pad bank menu: the button and its bank.
     bank_menu: Option<(Vec<usize>, usize)>,
     /// A typed knob edit in progress: the knob, its id and the conversion.
@@ -363,6 +365,7 @@ impl Editor {
             passive: true,
             ..Ctrl::default()
         });
+        root.children.push(editor::undo_popup::overlay());
         let slicer = slicer::Slicer::build(&mut skin, &mut root)?;
         let modals = modal::Modals::build(&mut skin, &mut root)?;
         let filefind = filefind::FileFind::build(&mut skin, &mut root)?;
@@ -382,6 +385,7 @@ impl Editor {
             knob_menu: None,
             engine_menu: None,
             engine_rename: None,
+            undo_popup: None,
             bank_menu: None,
             knob_edit: None,
             file_menu: None,

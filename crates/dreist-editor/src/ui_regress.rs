@@ -512,47 +512,6 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     }
 }
 
-/// Check boxes draw their tick through the check-box renderer, and the
-/// slicer shows Bars / Beats with two decimals, as the original does; each
-/// frame checked.
-#[test]
-#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
-fn checkboxes_tick_and_slicer_bars_show_decimals() {
-    use dreist_gui::app::MouseButton;
-    let (dir, files) = samples("slicer-boxes");
-    let Some(mut d) = driver(1.0) else { return };
-    d.step("browse the samples folder");
-    if let Some(b) = d.s.ed.browser.as_mut() {
-        b.browse(dir.clone());
-    }
-    d.s.ed.sync();
-    d.frame();
-    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
-    let rel = d.app().ctrl(&page).and_then(|c| c.path_of("SliceModeButton")).expect("Slice");
-    d.step("click Slice");
-    d.click(&[page, rel].concat());
-    let list = find(&mut d, "BrowserFileList").expect("file list");
-    let r = d.app().abs_rect(&list);
-    d.step("press browser row 1");
-    d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * 1.0, MouseButton::Left);
-    d.settle(30);
-    assert!(d.s.ed.slicer.open, "the slicer is open");
-    let auto = d.app().root.path_of("AutoDetect").expect("Auto");
-    assert_eq!(d.app().ctrl(&auto).and_then(|c| c.attr("renderer")), Some("CheckBoxButtonRenderer"));
-    d.step("click Auto");
-    d.click(&auto);
-    d.settle(10);
-    for name in ["BarsBox", "BeatsBox"] {
-        let p = d.app().root.path_of(name).expect(name);
-        let t = d.app().ctrl(&p).expect(name).text.clone();
-        let (_, frac) = t.split_once('.').unwrap_or_else(|| panic!("{name} {t:?} has decimals"));
-        assert_eq!(frac.len(), 2, "{name} {t:?}");
-    }
-    d.assert_clean();
-    let _ = files;
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
 /// bottom row sets the bank's first pad, one on the top row its highest,
 /// in Tracks and MultiTrack view, each frame checked.
@@ -588,20 +547,22 @@ fn pattern_rows_run_bottom_up() {
     }
 }
 
-/// Rename engine: the name box opens whole over the engine (not clipped by
-/// its cell nor drawn under its buttons) and shows the text as it is
-/// typed; Enter renames the engine.
+/// Rename engine: the name is edited in place in the engine's circle with
+/// the label's look (no text box), the typing shows as it is typed, Enter
+/// renames the engine and Escape leaves the name as it was.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
-fn engine_rename_box_shows_the_typing() {
+fn engine_rename_edits_the_name_in_place() {
     use crate::editor::engine_menu::ENGINE_NAME_EDIT;
     use dreist_gui::keys::Key;
-    for e in [0usize, 1, 7] {
+    for (e, commit) in [(0usize, true), (1, false), (7, true)] {
         let Some(mut d) = driver(1.0) else { return };
         let base = d.s.ed.header.selectors.clone().expect("engine selectors");
         let cell = [base.clone(), vec![e]].concat();
         let b = d.app().ctrl(&cell).and_then(|c| c.children.iter().position(|k| k.name == "EngineSelectionButton")).expect("selector");
-        let button = [cell, vec![b]].concat();
+        let l = d.app().ctrl(&cell).and_then(|c| c.children.iter().position(|k| k.name == "NameLabel")).expect("label");
+        let (button, label) = ([cell.clone(), vec![b]].concat(), [cell.clone(), vec![l]].concat());
+        let before = d.s.ed.model.engine_name(e);
         d.step(format!("right click engine {}", e + 1));
         d.right_click(&button);
         let m = d.app().menu.clone().expect("engine menu");
@@ -611,20 +572,100 @@ fn engine_rename_box_shows_the_typing() {
         d.frame();
         d.type_text("Kit");
         d.frame();
-        let edit = d.app().root.path_of(ENGINE_NAME_EDIT).expect("name box");
-        let r = d.app().abs_rect(&edit);
-        let win = d.app().root.rect;
-        assert!(r.x >= 0 && r.x + r.w <= win.w, "inside the window: {r:?}");
-        for x in [r.x + 3, r.x + r.w / 2, r.x + r.w - 3] {
-            assert_eq!(d.app().hit(x as f32, (r.y + r.h / 2) as f32), edit, "the box is on top at x {x}");
-        }
+        let edit = d.app().root.path_of(ENGINE_NAME_EDIT).expect("name edit");
+        let (er, lr) = (d.app().abs_rect(&edit), d.app().abs_rect(&label));
+        assert_eq!(er, lr, "the edit takes the label's place");
+        let (es, ls) = (d.app().ctrl(&edit).map(|c| c.style.clone()), d.app().ctrl(&label).map(|c| c.style.clone()));
+        assert_eq!(es, ls, "the edit has the label's look, no box");
+        assert!(d.app().ctrl(&label).is_some_and(|c| !c.visible), "the label hides while it is edited");
+        assert_eq!(d.app().hit((er.x + er.w / 2) as f32, (er.y + er.h / 2) as f32), edit, "the edit is on top");
         assert!(d.app().ctrl(&edit).is_some_and(|c| c.text.ends_with("Kit")), "the typing shows");
-        d.key(Key::Named("Enter"));
+        if commit {
+            d.key(Key::Named("Enter"));
+        } else {
+            d.key(Key::Named("Escape"));
+        }
         d.frame();
-        assert!(d.s.ed.model.engine_name(e).ends_with("Kit"));
-        assert!(d.app().root.path_of(ENGINE_NAME_EDIT).is_none());
+        if commit {
+            assert!(d.s.ed.model.engine_name(e).ends_with("Kit"));
+        } else {
+            assert_eq!(d.s.ed.model.engine_name(e), before, "Escape keeps the name");
+        }
+        assert!(d.app().root.path_of(ENGINE_NAME_EDIT).is_none(), "the edit is gone");
+        assert!(d.app().ctrl(&label).is_some_and(|c| c.visible), "the label shows again");
         d.assert_clean();
     }
+}
+
+/// Renames are undo steps named "Rename <old> to <new>"; undo and redo
+/// put the name back and show "Undo - <name>" / "Redo - <name>" in the
+/// middle of the window, which fades away ([re:5d3e71]).
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn renames_undo_with_a_named_popup() {
+    use crate::editor::undo_popup::UNDO_DISPLAY;
+    use dreist_gui::keys::Key;
+    type Get = fn(&Editor) -> String;
+    let cases: [(&str, &str, Get); 4] = [
+        ("PatternNameBox", "Pattern 1", |ed| ed.model.pattern_name(0, ed.model.current_pattern(0))),
+        ("PadName", "Pad 1", |ed| ed.model.pad_name(0, 0).unwrap_or_default()),
+        ("NameTextBox", "Scene 1", |ed| ed.model.scene_name(0)),
+        ("Engine", "Engine 1", |ed| ed.model.engine_name(0)),
+    ];
+    for (bx, old, get) in cases {
+        let Some(mut d) = driver(1.0) else { return };
+        let before = get(&d.s.ed);
+        d.step(format!("rename with {bx}"));
+        if bx == "Engine" {
+            let base = d.s.ed.header.selectors.clone().expect("engine selectors");
+            let cell = [base, vec![0]].concat();
+            let b = d.app().ctrl(&cell).and_then(|c| c.children.iter().position(|k| k.name == "EngineSelectionButton")).expect("selector");
+            d.right_click(&[cell, vec![b]].concat());
+            let m = d.app().menu.clone().expect("engine menu");
+            d.app().menu = None;
+            d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "EngineSelectionButton".into(), index: 0 });
+        } else {
+            let p = d.s.ed.app.root.path_of(bx).expect("name box");
+            d.app().begin_edit(&p);
+        }
+        d.frame();
+        d.type_text("Zed");
+        d.key(Key::Named("Enter"));
+        d.frame();
+        assert_eq!(get(&d.s.ed), "Zed", "{bx} renames");
+        let want = format!("Rename {old} to Zed");
+        assert_eq!(d.s.ed.history.labels(false).first().copied(), Some(want.as_str()), "{bx}: the step's name");
+        let popup = |d: &mut Driver<Hosted>| d.app().root.children.iter().find(|c| c.name == UNDO_DISPLAY).filter(|c| c.visible).map(|c| c.text.clone());
+        d.step("Undo");
+        let u = d.s.ed.app.root.path_of("UndoButton").expect("undo");
+        d.click(&u);
+        assert_eq!(get(&d.s.ed), before, "{bx}: undo puts the name back");
+        assert_eq!(popup(&mut d), Some(format!("Undo - {want}")), "{bx}: the undo popup");
+        d.step("Redo");
+        let r = d.s.ed.app.root.path_of("RedoButton").expect("redo");
+        d.click(&r);
+        assert_eq!(get(&d.s.ed), "Zed", "{bx}: redo renames again");
+        assert_eq!(popup(&mut d), Some(format!("Redo - {want}")), "{bx}: the redo popup");
+        d.assert_clean();
+    }
+    // The popup fades and goes.
+    let Some(mut d) = driver(1.0) else { return };
+    let p = d.s.ed.app.root.path_of("PadName").expect("pad name");
+    d.app().begin_edit(&p);
+    d.type_text("Zed");
+    d.key(Key::Named("Enter"));
+    let u = d.s.ed.app.root.path_of("UndoButton").expect("undo");
+    d.click(&u);
+    let t = std::time::Instant::now();
+    let mut faded = false;
+    while t.elapsed() < std::time::Duration::from_millis(2300) {
+        d.frame();
+        faded |= d.app().root.children.iter().any(|c| c.name == UNDO_DISPLAY && c.visible && c.attr_f32("alpha", 1.0) < 1.0);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(faded, "the popup fades");
+    assert!(d.app().root.children.iter().any(|c| c.name == UNDO_DISPLAY && !c.visible), "the popup is gone");
+    d.assert_clean();
 }
 
 /// Window size (`None`: the editor's own), display scale, UI scale.
@@ -952,6 +993,47 @@ fn slice_info_folder_option() {
         assert!(!files[1].with_extension("gsa").exists(), "nothing next to the sample");
         d.assert_clean();
     });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Check boxes draw their tick through the check-box renderer, and the
+/// slicer shows Bars / Beats with two decimals, as the original does; each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn checkboxes_tick_and_slicer_bars_show_decimals() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("slicer-boxes");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the samples folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
+    let rel = d.app().ctrl(&page).and_then(|c| c.path_of("SliceModeButton")).expect("Slice");
+    d.step("click Slice");
+    d.click(&[page, rel].concat());
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    d.step("press browser row 1");
+    d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * 1.0, MouseButton::Left);
+    d.settle(30);
+    assert!(d.s.ed.slicer.open, "the slicer is open");
+    let auto = d.app().root.path_of("AutoDetect").expect("Auto");
+    assert_eq!(d.app().ctrl(&auto).and_then(|c| c.attr("renderer")), Some("CheckBoxButtonRenderer"));
+    d.step("click Auto");
+    d.click(&auto);
+    d.settle(10);
+    for name in ["BarsBox", "BeatsBox"] {
+        let p = d.app().root.path_of(name).expect(name);
+        let t = d.app().ctrl(&p).expect(name).text.clone();
+        let (_, frac) = t.split_once('.').unwrap_or_else(|| panic!("{name} {t:?} has decimals"));
+        assert_eq!(frac.len(), 2, "{name} {t:?}");
+    }
+    d.assert_clean();
+    let _ = files;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
