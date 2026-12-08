@@ -353,7 +353,7 @@ impl Editor {
             p.sync(&mut self.app, &self.model);
         }
         self.inspector.sync(&mut self.app, &self.model);
-        self.inspector.learn_buttons(&mut self.app, self.learn.active);
+        self.inspector.learn_buttons(&mut self.app, &self.model, self.learn.active);
         for m in &mut self.mixers {
             m.sync(&mut self.app, &self.model);
         }

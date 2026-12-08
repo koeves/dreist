@@ -53,6 +53,29 @@ pub fn layer_toggle_state(node: Option<&dreist_formats::Node>, name: &str) -> Op
     })
 }
 
+/// Which LayerParams controls are live for the selected layer.
+/// As in the original's layer panel: the filter knobs and both filter
+/// menus follow Filter Active (always live in MIDI learn), and the loop
+/// knobs with Release / Alternate are live only in the Looping mode.
+pub fn layer_enables(c: &mut Ctrl, model: &Model, learning: bool) {
+    let e = model.engine;
+    let (p, l) = (model.pad[e], model.layer[e]);
+    let filter = learning || model.layer_param(e, p, l, LayerParam::FilterActive) >= 0.5;
+    let mode = model.layer_node(e, p, l).and_then(|n| n.attr("PlaybackMode")).map(str::trim).map(dreist_dsp::voice::PlaybackMode::from_name);
+    let looping = matches!(mode, Some(dreist_dsp::voice::PlaybackMode::Looping));
+    fn walk(c: &mut Ctrl, filter: bool, looping: bool) {
+        for k in &mut c.children {
+            match k.name.as_str() {
+                "Cutoff" | "Resonance" | "FilterDrive" | "FilterAlgorithm" | "FilterType" => k.enabled = filter,
+                "SampleLoopStartPoint" | "SampleLoopEndPoint" | "XFadeLoopTime" | "XFadeLoopCurve" | "LoopInRelease" | "AltLoopMode" => k.enabled = looping,
+                _ => {}
+            }
+            walk(k, filter, looping);
+        }
+    }
+    walk(c, filter, looping);
+}
+
 pub fn param_for_control(name: &str) -> Option<LayerParam> {
     let n = match name {
         "Cutoff" => "FilterCutoff",
@@ -460,8 +483,9 @@ impl Inspector {
     /// SP / EP / LS / LE (the toolbar names PS / PE / LS / LE):
     /// hidden, shown only in MIDI learn mode ([re:7fd1e4]
     /// [re:cca449]) as learn targets for the markers.
-    pub fn learn_buttons(&self, app: &mut App, learning: bool) {
+    pub fn learn_buttons(&self, app: &mut App, model: &Model, learning: bool) {
         let Some(c) = self.params.as_ref().and_then(|p| app.ctrl_mut(p)) else { return };
+        layer_enables(c, model, learning);
         fn walk(c: &mut Ctrl, on: bool) {
             for k in &mut c.children {
                 if matches!(k.name.as_str(), "PS" | "PE" | "LS" | "LE") && k.class == "CtrlButton" {

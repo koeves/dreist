@@ -10,6 +10,61 @@ fn demo(rel: &str) -> std::path::PathBuf {
 
 /// An editor on a factory project; `None` when the content or the skin is
 /// not installed.
+/// Turns the selected layer's filter on, so its knobs and menus are live.
+pub(crate) fn filter_on(ed: &mut Editor) {
+    let e = ed.model.engine;
+    let (pad, l) = (ed.model.pad[e], ed.model.layer[e]);
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("FilterActive", 1.0);
+    ed.sync();
+}
+
+/// The filter knobs and menus follow Filter Active (live in MIDI learn),
+/// the loop controls the Looping mode, and an empty layer's mixer strip
+/// is disabled, as in the original.
+#[test]
+fn layer_controls_disable_as_in_the_original() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let on = |ed: &Editor, n: &str| ed.app.ctrl(&ed.app.root.path_of(n).unwrap()).unwrap().enabled;
+    let filter = ["Cutoff", "Resonance", "FilterDrive", "FilterAlgorithm", "FilterType"];
+    let looping = ["SampleLoopStartPoint", "SampleLoopEndPoint", "XFadeLoopTime", "XFadeLoopCurve", "LoopInRelease", "AltLoopMode"];
+    assert!(filter.iter().chain(&looping).all(|n| !on(&ed, n)));
+    assert!(on(&ed, "VoiceGain") && on(&ed, "FilterActive") && on(&ed, "PlayMode"));
+    ed.learn.active = true;
+    ed.sync();
+    assert!(filter.iter().all(|n| on(&ed, n)) && looping.iter().all(|n| !on(&ed, n)));
+    ed.learn.active = false;
+    filter_on(&mut ed);
+    assert!(filter.iter().all(|n| on(&ed, n)));
+    let e = ed.model.engine;
+    let (pad, l) = (ed.model.pad[e], ed.model.layer[e]);
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("PlaybackMode", "Gated");
+    ed.sync();
+    assert!(looping.iter().all(|n| !on(&ed, n)));
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("PlaybackMode", "Looping");
+    ed.sync();
+    assert!(looping.iter().all(|n| on(&ed, n)));
+    // Layer Mixer strips: layer 0 loaded, the rest empty.
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", "Layer0").set("AudioFileName", "hit.wav");
+    ed.model.editor_tab = 3;
+    ed.sync();
+    let mut strips: Vec<(String, bool)> = Vec::new();
+    fn walk(c: &Ctrl, shown: bool, out: &mut Vec<(String, bool)>) {
+        let shown = shown && c.visible;
+        if shown && matches!(c.name.as_str(), "PanKnob" | "GainSlider" | "MuteButton" | "SoloButton" | "OutputCombo") {
+            out.push((c.name.clone(), c.enabled));
+        }
+        for k in &c.children {
+            walk(k, shown, out);
+        }
+    }
+    walk(&ed.app.root, true, &mut strips);
+    let pans: Vec<bool> = strips.iter().filter(|(n, _)| n == "PanKnob").map(|s| s.1).collect();
+    assert_eq!(pans.len(), 8, "{strips:?}");
+    assert_eq!(pans, [true, false, false, false, false, false, false, false]);
+    assert_eq!(strips.iter().filter(|s| !s.1).count(), 7 * 5, "{strips:?}");
+}
+
 fn demo_editor(rel: &str) -> Option<Editor> {
     let proj = dreist_formats::Project::load(&demo(rel)).ok()?;
     Editor::new(dreist_gui::skin::default_theme(), Model::new(proj.raw)).ok()
@@ -1408,6 +1463,7 @@ fn hovering_a_modulated_layer_knob_outlines_its_sources() {
     let key = dreist_engine::engine::doc::attr_name(dreist_formats::LayerParam::FilterCutoff.name(), 3).unwrap();
     let layer = ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}"));
     layer.set(&key, 0.4);
+    filter_on(&mut ed);
     let style = |ed: &Editor, n: &str| ed.app.ctrl(&ed.app.root.path_of(n).unwrap()).unwrap().style.clone();
     let knob = ed.app.root.path_of("Cutoff").unwrap();
     let (x, y) = ed.app.origin(&knob);
@@ -4038,6 +4094,7 @@ fn hold_tooltips_explain_the_hold() {
 #[test]
 fn tooltips_follow_the_pointer() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
+    filter_on(&mut ed);
     let hover = |ed: &mut Editor, name: &str| -> Option<String> {
         let path = ed.app.root.path_of(name).unwrap();
         let (x, y) = ed.app.origin(&path);
@@ -4089,7 +4146,7 @@ fn transmod_slider_strip_tooltip_says_transmod() {
 #[test]
 fn transmod_knob_ring_tooltip_says_transmod() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
-    ed.sync();
+    filter_on(&mut ed);
     let Some(path) = ed.app.root.path_of("Cutoff") else { return };
     let (x, y) = ed.app.origin(&path);
     let r = ed.app.ctrl(&path).unwrap().rect;

@@ -233,7 +233,7 @@ fn menu_items_are_picked_on_release() {
 #[test]
 fn filter_algorithm_and_type_menus() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(crate::project::new_document())) else { return };
-    ed.sync();
+    crate::tests::filter_on(&mut ed);
     let alg = ed.app.root.path_of("FilterAlgorithm").expect("layer panel");
     let ty = ed.app.root.path_of("FilterType").unwrap();
     // Default 0.3: the SVF, lowpass.

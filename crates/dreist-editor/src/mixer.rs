@@ -457,44 +457,55 @@ impl Mixer {
                 (false, true) => TITLE_SUB,
                 _ => TITLE,
             };
+            // The original's layer mixer disables an empty layer's gain,
+            // pan, name, mute, solo, output and sends.
+            let live = match ch {
+                Channel::Layer(k) => model.layer(e, p, k).valid,
+                _ => true,
+            };
             strip.overload = "MixerStrip".into();
-            strip.walk_mut(&mut |k: &mut Ctrl| match k.name.as_str() {
-                "NameLabel" => {
-                    if k.class != "CtrlLabel" {
-                        k.text = label.clone();
-                    }
-                    if k.class == "CtrlTextBox" {
-                        k.style = title.to_string();
-                    }
+            strip.walk_mut(&mut |k: &mut Ctrl| {
+                if matches!(k.name.as_str(), "NameLabel" | "GainSlider" | "PanKnob" | "MuteButton" | "SoloButton" | "OutputCombo") || k.name.starts_with("SendKnob") {
+                    k.enabled = live;
                 }
-                "GainSlider" => k.value = gain,
-                "PanKnob" => k.value = pan,
-                // [re:ab799e] hides Pitch
-                // (disabled); the engine ([re:05d928]) and pad
-                // ([re:a584ed]) channels show it again, layer and aux keep it
-                // hidden. The master strip's knob is the master tune.
-                "Pitch" => {
-                    k.value = pitch;
-                    k.visible = matches!(ch, Channel::Engine(_) | Channel::Pad(_) | Channel::Master);
-                }
-                "MuteButton" => k.on = mute,
-                "PrePostButton" => k.on = pre_fade,
-                "SoloButton" => k.on = solo,
-                "SendPanel" if has_sends => k.visible = mode == 1,
-                "MixPanel" if has_sends => k.visible = mode == 0,
-                "OutputCombo" => k.text = output.clone(),
-                n if n.starts_with("FxIndi") => {
-                    if let Ok(i) = n[6..].parse::<usize>() {
-                        k.on = fx_on.get(i).copied().unwrap_or(false);
-                        k.enabled = false;
+                match k.name.as_str() {
+                    "NameLabel" => {
+                        if k.class != "CtrlLabel" {
+                            k.text = label.clone();
+                        }
+                        if k.class == "CtrlTextBox" {
+                            k.style = title.to_string();
+                        }
                     }
-                }
-                n if n.starts_with("SendKnob") => {
-                    if let Ok(i) = n[8..].parse::<usize>() {
-                        k.value = sends.get(i).copied().unwrap_or(0.0);
+                    "GainSlider" => k.value = gain,
+                    "PanKnob" => k.value = pan,
+                    // [re:ab799e] hides Pitch
+                    // (disabled); the engine ([re:05d928]) and pad
+                    // ([re:a584ed]) channels show it again, layer and aux keep it
+                    // hidden. The master strip's knob is the master tune.
+                    "Pitch" => {
+                        k.value = pitch;
+                        k.visible = matches!(ch, Channel::Engine(_) | Channel::Pad(_) | Channel::Master);
                     }
+                    "MuteButton" => k.on = mute,
+                    "PrePostButton" => k.on = pre_fade,
+                    "SoloButton" => k.on = solo,
+                    "SendPanel" if has_sends => k.visible = mode == 1,
+                    "MixPanel" if has_sends => k.visible = mode == 0,
+                    "OutputCombo" => k.text = output.clone(),
+                    n if n.starts_with("FxIndi") => {
+                        if let Ok(i) = n[6..].parse::<usize>() {
+                            k.on = fx_on.get(i).copied().unwrap_or(false);
+                            k.enabled = false;
+                        }
+                    }
+                    n if n.starts_with("SendKnob") => {
+                        if let Ok(i) = n[8..].parse::<usize>() {
+                            k.value = sends.get(i).copied().unwrap_or(0.0);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             });
         }
     }
