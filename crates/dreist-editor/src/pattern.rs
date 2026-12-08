@@ -8,13 +8,15 @@
 //!   `colAltFill` ([re:ac984a]);
 //! - the selected track's row in `colSelectedTrack` ([re:5a68a7]);
 //! - grid lines: one per step in `colGridBeat`, every 4th in `colGridBar`,
-//!   and track separators in `colGridBar` α0.35 ([re:60f2b5], [re:ecd2fe]);
+//!   and track separators in `colGridBar` α0.35, every 4th track's in full
+//!   ([re:60f2b5], [re:ecd2fe]);
 //! - steps ([re:cef393], [re:b3cfd7]): inset
 //!   2/1/4/3 when the row is ≥ 10 px, rounded rect radius 2 (or h/4 when
 //!   small) in `colStep` (selected steps `colSelected`) at alpha
 //!   `vel·0.85 + 0.15`; repeats subdivide one-shot steps;
 //! - beyond the track length: `colOverlay` (track drawing);
-//! - the current step column in `colPosition` ([re:bfe463]);
+//! - the current step column in `colPosition`, the first step while
+//!   stopped ([re:bfe463]);
 //! - pattern power off: `colPowerOverlay` α0.3 and "Pattern power off"
 //!   ([re:33022b]);
 //! - timeline: a line and the step number every 4 steps (every 16 when
@@ -2492,7 +2494,8 @@ impl PatternPanel {
         let mut cols = std::collections::BTreeSet::new();
         for row in 0..lay.tracks {
             let tl = pat.tracks.get(lay.track(row)).map(|t| t.length.max(1)).unwrap_or(pat.steps) as usize;
-            cols.extend([old, new].into_iter().flatten().map(|pos| pos as usize % tl.max(1)));
+            // A stopped grid draws its column on the first step.
+            cols.extend([old, new].into_iter().map(|pos| pos.unwrap_or(0) as usize % tl.max(1)));
         }
         cols.into_iter().filter(|st| lay.step_range().contains(st)).map(|st| (lay.step_x(st), lay.step_w)).collect()
     }
@@ -2521,8 +2524,10 @@ impl PatternPanel {
             let y = lay.row_y(lay.row_of(sel));
             p.fill_rect(RectF::new(0.0, y, w, lay.row_h), s.colour(BACK_STYLE, "colSelectedTrack", pink));
         }
-        // Playback position (per-track step when tracks wrap).
-        if let Some(pos) = model.steps[e] {
+        // Playback position (per-track step when tracks wrap); stopped,
+        // the column stays on the first step as in the original.
+        {
+            let pos = model.steps[e].unwrap_or(0);
             let col = s.colour(BACK_STYLE, "colPosition", pink);
             for row in 0..lay.tracks {
                 let tl = pat.tracks.get(lay.track(row)).map(|t| t.length.max(1)).unwrap_or(pat.steps) as usize;
@@ -2591,10 +2596,13 @@ impl PatternPanel {
         // Grid lines.
         let bar = s.colour(BACK_STYLE, "colGridBar", pink);
         let beat = s.colour(BACK_STYLE, "colGridBeat", pink);
+        // Every 4th track's top line in full `colGridBar` (the original
+        // counts its track rows in pad order).
         for row in 0..lay.tracks {
-            for y in [lay.row_y(row), lay.row_y(row) + lay.row_h] {
+            for (i, y) in [lay.row_y(row), lay.row_y(row) + lay.row_h].into_iter().enumerate() {
                 let y = y.round() - 0.5;
-                p.line(0.0, y, w, y, bar.with_alpha(bar.f_alpha() * 0.35), 1.0);
+                let group = i == 0 && (lay.track(row) + 1).is_multiple_of(4);
+                p.line(0.0, y, w, y, if group { bar } else { bar.with_alpha(bar.f_alpha() * 0.35) }, 1.0);
             }
         }
         // MultiTrack graph rows.
