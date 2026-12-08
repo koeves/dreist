@@ -626,6 +626,24 @@ fn scene_copy_paste_and_activity() {
     assert_eq!(label.text, "\u{25b6}");
 }
 
+/// The scene matrix runs bottom-up like the pads: the bank's first scene
+/// (C-2) is the bottom-left cell, the last row of keys on top.
+#[test]
+fn scene_matrix_runs_bottom_up() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 1;
+    ed.sync();
+    let m = ed.app.root.find("ScenesPanel").expect("scene matrix");
+    let cols = m.attr_i32("intNumberOfCols", 4) as usize;
+    let cell = |n: usize| m.children.iter().find(|c| c.attr("cell") == Some(n.to_string().as_str())).expect("cell");
+    let (first, last) = (cell(0), cell(15));
+    assert_eq!(first.find("SelectButton").unwrap().text, "C-2");
+    assert_eq!(first.rect.x, 0, "C-2 in the left column");
+    assert!(m.children.iter().filter(|c| c.attr("cell").is_some()).all(|c| c.rect.y <= first.rect.y), "C-2 on the bottom row");
+    assert!(last.rect.y < first.rect.y && cell(16 - cols).rect.y == last.rect.y, "the last keys on top");
+    assert!(cell(1).rect.x > first.rect.x && cell(1).rect.y == first.rect.y, "keys run left to right");
+}
+
 #[test]
 fn aux_pre_post_button_sets_pre_fade() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };

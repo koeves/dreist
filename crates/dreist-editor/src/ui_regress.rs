@@ -547,6 +547,33 @@ fn pattern_rows_run_bottom_up() {
     }
 }
 
+/// The scene matrix runs bottom-up: a click on the bottom-left cell selects
+/// the bank's first scene (C-2), one on the top-left cell the first scene of
+/// the top row, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn scene_matrix_runs_bottom_up() {
+    use dreist_gui::app::MouseButton;
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        let Some(m) = open_tab_with(&mut d, "EditorScene").and_then(|p| d.app().root.path_of("ScenesPanel").filter(|m| p.starts_with(m))) else { return };
+        let r = d.app().abs_rect(&m);
+        let (cols, rows) = {
+            let c = d.app().ctrl(&m).unwrap();
+            (c.attr_i32("intNumberOfCols", 4), c.attr_i32("intNumberOfRows", 4))
+        };
+        let (cw, ch) = (r.w as f32 / cols as f32, r.h as f32 / rows as f32);
+        for (row_from_top, scene) in [(rows - 1, 0usize), (0, ((rows - 1) * cols) as usize)] {
+            d.step(format!("click the left cell of row {row_from_top} from the top"));
+            d.click_at(r.x as f32 + cw * 0.5, r.y as f32 + ch * (row_from_top as f32 + 0.15), MouseButton::Left);
+            d.frame();
+            let sel = d.app().ctrl(&m).unwrap().children.iter().find(|c| c.style == "SceneSelectedStyle").and_then(|c| c.attr("scene")).and_then(|v| v.parse::<usize>().ok());
+            assert_eq!(sel, Some(scene), "row {row_from_top} from the top holds scene {scene}");
+        }
+        d.assert_clean();
+    }
+}
+
 /// Rename engine: the name box opens whole over the engine (not clipped by
 /// its cell nor drawn under its buttons) and shows the text as it is
 /// typed; Enter renames the engine.

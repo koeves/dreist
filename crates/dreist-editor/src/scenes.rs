@@ -92,7 +92,10 @@ fn layout_matrix(m: &mut Ctrl) {
     let h = ((m.rect.h - top - (rows - 1) * sp) / rows).max(0);
     for s in &mut m.children {
         let Some(i) = s.attr("cell").and_then(|v| v.parse::<i32>().ok()) else { continue };
-        let r = Rect::new((i % cols) * (w + sp), top + (i / cols) * (h + sp), w, h);
+        // Rows stack bottom-up: a bank's first scene (C-2 on the first
+        // bank) is the bottom-left cell, as on the pads.
+        let row = rows - 1 - (i / cols).min(rows - 1);
+        let r = Rect::new((i % cols) * (w + sp), top + row * (h + sp), w, h);
         if s.rect != r {
             s.set_rect(r);
         }
