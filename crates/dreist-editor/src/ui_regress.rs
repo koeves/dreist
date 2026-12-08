@@ -321,6 +321,53 @@ fn selected_step_drags_reach_the_whole_range() {
     d.assert_clean();
 }
 
+/// A selection move shows live while dragging, as in the original
+/// ([re:9a41d7]): the steps travel with the pointer, back to where they
+/// were when it returns, and the whole drag is one undo step.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn selection_moves_show_while_dragging() {
+    use dreist_gui::app::MouseButton;
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
+    let r = d.app().abs_rect(&grid);
+    let row = lay.tracks - 1;
+    let t = lay.track(row);
+    let at = |s: usize| (r.x as f32 + lay.step_x(lay.first_step + s) + 3.0, r.y as f32 + lay.row_y(row) + lay.row_h / 2.0);
+    let e = d.s.ed.model.engine;
+    let cur = d.s.ed.model.current_pattern(e);
+    let on = |d: &mut Driver<Hosted>| -> Vec<usize> {
+        let pat = d.s.ed.model.pattern(e, cur);
+        (0..8).filter(|&s| pat.tracks[t].steps[lay.first_step + s].on).collect()
+    };
+    for s in [1, 3] {
+        d.step(format!("set step {s}"));
+        let (x, y) = at(s);
+        d.click_at(x, y, MouseButton::Left);
+    }
+    d.step("select both with a Shift band");
+    d.app().mods.shift = true;
+    d.drag(at(0), at(4), 6);
+    d.app().mods.shift = false;
+    let undo = d.s.ed.history.labels(false).len();
+    d.step("press on the selection and drag it");
+    let (x, y) = at(1);
+    d.move_to(x, y);
+    d.press(MouseButton::Left);
+    for (s, want) in [(2, [2, 4]), (4, [4, 6]), (1, [1, 3]), (3, [3, 5])] {
+        let (x, y) = at(s);
+        d.move_to(x, y);
+        assert_eq!(on(&mut d), want, "pointer on step {s}, button held");
+    }
+    d.release(MouseButton::Left);
+    assert_eq!(on(&mut d), [3, 5]);
+    let sel: Vec<_> = d.s.ed.pattern.as_ref().unwrap().selection.iter().copied().collect();
+    assert_eq!(sel, [(t, lay.first_step + 3), (t, lay.first_step + 5)]);
+    assert_eq!(d.s.ed.history.labels(false).len(), undo + 1, "one undo step for the drag");
+    d.assert_clean();
+}
+
 /// Points spread over the control at `path` (`cols` x `rows`, inside it).
 fn lattice(d: &mut Driver<Hosted>, path: &[usize], cols: usize, rows: usize) -> Vec<(f32, f32)> {
     let r = d.app().abs_rect(path);
