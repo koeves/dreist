@@ -512,6 +512,32 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     }
 }
 
+/// The modulation source buttons cut a long name at the end without "...",
+/// as the original's "end" shortening does ("Low Pa" for "Low Pass").
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn source_buttons_cut_names_without_an_ellipsis() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("name macro 1");
+    d.s.ed.model.doc.set("Macro0Name", "Low Pass Filter Sweep");
+    d.s.ed.sync();
+    // The name was set on the model, not through the rename field.
+    let all = d.app().root.rect;
+    d.app().invalidate_rect(all);
+    d.frame();
+    let path = d.app().root.path_of("Src21").expect("macro 1 source button");
+    let c = d.app().ctrl(&path).expect("button").clone();
+    assert_eq!(c.text, "Low Pass Filter Sweep");
+    let app = d.app();
+    let styles = &app.skin.styles;
+    assert_eq!(styles.shorten(&c.style), dreist_gui::style::Shorten::End, "{} shortens at the end", c.style);
+    let font = styles.font(&c.style);
+    let shown = app.fonts.shorten(&font, &c.text, c.rect.w as f32, styles.shorten(&c.style));
+    assert!(!shown.contains("..."), "no ellipsis: {shown:?}");
+    assert!(!shown.is_empty() && c.text.starts_with(&shown) && shown.len() < c.text.len(), "the name's start: {shown:?}");
+    d.assert_clean();
+}
+
 /// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
 /// bottom row sets the bank's first pad, one on the top row its highest,
 /// in Tracks and MultiTrack view, each frame checked.
