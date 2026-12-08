@@ -1119,12 +1119,19 @@ fn browser_ctrl(d: &mut Driver<Hosted>, name: &str) -> Vec<usize> {
 
 /// The layer filter Type menu and its closed box show the original's type
 /// names ("LPF 2 pole", not "L2") for the SVF and, after Algorithm, the
-/// other cores. Each frame checked.
+/// other cores, with the filter on. Each frame checked.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn filter_type_box_shows_the_long_names() {
     use crate::popups::{MS20_TYPE_NAMES, SH101_TYPE_NAMES, SVF_TYPE_NAMES};
     let Some(mut d) = driver(1.0) else { return };
+    // Filter Active on, so the filter's menus are live.
+    let ed = &mut d.s.ed;
+    let e = ed.model.engine;
+    let (pad, l) = (ed.model.pad[e], ed.model.layer[e]);
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("FilterActive", 1.0);
+    ed.sync();
+    d.frame();
     let ty = d.app().root.path_of("FilterType").expect("filter type");
     let alg = d.app().root.path_of("FilterAlgorithm").expect("filter algorithm");
     assert_eq!(d.app().ctrl(&ty).unwrap().text, "LPF 2 pole");
