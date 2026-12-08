@@ -782,6 +782,46 @@ fn mixer_output_menu_routes_the_channel() {
     assert_eq!(super::mixer::output_items()[3], "S 2");
 }
 
+/// The global mixer's engine and aux output menus list no Parent: an
+/// unrouted engine or aux reads "Master", and the menu starts at Master.
+/// Pad and layer strips keep Parent.
+#[test]
+fn global_mixer_outputs_read_master() {
+    use super::mixer::{Channel, output_text};
+    assert_eq!(output_text(Channel::Engine(0), 0), "Master");
+    assert_eq!(output_text(Channel::Aux(0), 0), "Master");
+    assert_eq!(output_text(Channel::Engine(0), 3), "S 2");
+    assert_eq!(output_text(Channel::Pad(0), 0), "Parent");
+    assert_eq!(output_text(Channel::Layer(0), 0), "Parent");
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 5;
+    ed.sync();
+    // The shown strips' combos (hidden pages pruned).
+    fn shown(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, String)>) {
+        if !c.visible {
+            return;
+        }
+        if c.name == "OutputCombo" {
+            out.push((path.clone(), c.text.clone()));
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            path.push(i);
+            shown(k, path, out);
+            path.pop();
+        }
+    }
+    let mut combos = Vec::new();
+    shown(&ed.app.root, &mut Vec::new(), &mut combos);
+    assert!(!combos.is_empty() && combos.iter().all(|(_, t)| t == "Master"), "global mixer outputs: {combos:?}");
+    // The menu starts at Master: its third item routes the engine to S 2.
+    let (c, _) = combos[0].clone();
+    ed.handle(&UiEvent::Clicked { path: c.clone(), name: "OutputCombo".into(), id: 0, on: false });
+    assert_eq!(ed.app.menu.as_ref().and_then(|m| m.items.first().cloned()).as_deref(), Some("Master"));
+    ed.handle(&UiEvent::MenuSelected { anchor: c, name: "OutputCombo".into(), index: 2 });
+    let engine = ed.model.doc.children.iter().find(|n| n.class == "Engine" && n.name.as_deref() == Some("Engine0"));
+    assert_eq!(engine.and_then(|n| n.attr("OutputLocation")), Some("Sub output 2"));
+}
+
 /// Dreist #186: the Layer Mixer's pan knobs show the layers' pan
 /// (`LayerPan`), not the pad's.
 #[test]

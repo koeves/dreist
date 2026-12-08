@@ -50,7 +50,7 @@ pub enum Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Channel {
+pub(crate) enum Channel {
     Engine(usize),
     Aux(usize),
     Master,
@@ -70,6 +70,23 @@ pub fn output_items() -> Vec<String> {
             _ => format!("Aux {}", i - 33),
         })
         .collect()
+}
+
+/// The first output location a channel's OutputCombo lists: engine and aux
+/// strips start at Master, so their Parent shows as Master (item
+/// max(location − 1, 0), `EditorMixerEngineChannel::UpdateChannel` 0x38cdb0,
+/// `EditorMixerAuxChannel::UpdateChannel` 0x1b7c50); pads and layers list
+/// Parent too.
+fn first_output(ch: Channel) -> usize {
+    match ch {
+        Channel::Engine(_) | Channel::Aux(_) => 1,
+        _ => 0,
+    }
+}
+
+/// The OutputCombo text of a channel routed to `location`.
+pub(crate) fn output_text(ch: Channel, location: usize) -> String {
+    output_items()[location.max(first_output(ch)).min(37)].clone()
 }
 
 /// Item index of a stored `OutputLocation` name (unknown → Parent).
@@ -437,7 +454,7 @@ impl Mixer {
                 None => crate::options::Options::load().bool("AuxesArePreFade", false),
             };
             let sends: Vec<f32> = (0..4).map(|k| attr_f32(node, &dreist_formats::params::aux_send_name(k), 0.0)).collect();
-            let output = output_items()[output_index(node.and_then(|n| n.attr("OutputLocation")).unwrap_or("Parent"))].clone();
+            let output = output_text(ch, output_index(node.and_then(|n| n.attr("OutputLocation")).unwrap_or("Parent")));
             // [re:01fdd4]: FxIndi k lit when slot k
             // holds an effect.
             let fx_on: Vec<bool> = (0..6)
@@ -801,7 +818,7 @@ impl Mixer {
                 return true;
             }
             if let Some(ch) = self.output_menu.take() {
-                let v = (*index).min(37) as f32;
+                let v = (*index + first_output(ch)).min(37) as f32;
                 let cmd = match ch {
                     Channel::Engine(k) => msg(id::SET_ENGINE_OUTPUT, &[k as i32], &[v]),
                     Channel::Pad(k) => msg(id::SET_PAD_OUTPUT, &[e, k as i32], &[v]),
@@ -852,9 +869,10 @@ impl Mixer {
                 let Some((ch, _)) = self.hit(app, path) else { return false };
                 let used = used_outputs(&model.doc);
                 let current = app.ctrl(path).map(|c| c.text.clone()).unwrap_or_default();
+                let first = first_output(ch);
                 let items = output_items();
-                let checked = items.iter().position(|t| *t == current);
-                let labels = items.into_iter().enumerate().map(|(i, t)| if i > 1 && used.contains(&i) { format!("\u{25a0} {t}") } else { t }).collect();
+                let checked = items.iter().skip(first).position(|t| *t == current);
+                let labels = items.into_iter().enumerate().skip(first).map(|(i, t)| if i > 1 && used.contains(&i) { format!("\u{25a0} {t}") } else { t }).collect();
                 app.open_menu(path, labels, checked);
                 self.output_menu = Some(ch);
                 return true;
