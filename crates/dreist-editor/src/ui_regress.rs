@@ -512,6 +512,37 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     }
 }
 
+/// The browser lists files without their extension and project sample
+/// folders (`.samples`) as folders, as the original does; each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_lists_names_as_the_original() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("listing");
+    std::fs::create_dir_all(dir.join("Kit.samples")).unwrap();
+    std::fs::write(dir.join("Kit.geist"), b"").unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let shown = d.s.ed.browser.as_ref().expect("browser").shown_names();
+    assert_eq!(shown.first().map(String::as_str), Some("Kit.samples"), "the sample folder is listed first: {shown:?}");
+    assert!(shown.iter().any(|n| n == "Kit"), "the project without .geist: {shown:?}");
+    assert!(shown.iter().all(|n| !n.ends_with(".wav") && !n.ends_with(".geist")), "no extensions: {shown:?}");
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    for row in 0..3 {
+        d.step(format!("click browser row {row}"));
+        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
+    }
+    d.assert_clean();
+    let _ = files;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
 /// bottom row sets the bank's first pad, one on the top row its highest,
 /// in Tracks and MultiTrack view, each frame checked.
