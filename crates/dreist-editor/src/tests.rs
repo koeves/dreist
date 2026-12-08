@@ -575,6 +575,53 @@ fn song_view_shows_only_parts_being_recorded() {
     assert!(shot(&mut ed) != before, "the part being recorded shows");
 }
 
+/// The song page as the original draws it: track headers show the engine
+/// names ("Engine n" without one), empty lanes are light (the track styles'
+/// fill), and a part wide enough for its pattern sections carries the dark
+/// bottom strip, a narrow one does not.
+#[test]
+fn song_page_names_lanes_and_part_strips() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.engine_mut(1).set("Name", "Pops");
+    if !ed.model.doc.children.iter().any(|c| c.class == "SongSequencer") {
+        ed.model.doc.children.push(dreist_formats::Node::new("SongSequencer", Some("SongSequencer")));
+    }
+    let mut song = ed.model.doc.children.iter().find(|c| c.class == "SongSequencer").map(dreist_engine::song::Song::from_node).unwrap();
+    song.add_part(2, dreist_engine::song::SongPart { start: 0.0, length: 16.0, pattern: 0, phase: 0.0, mute: false });
+    song.add_part(3, dreist_engine::song::SongPart { start: 0.0, length: 0.5, pattern: 0, phase: 0.0, mute: false });
+    if let Some(seq) = ed.model.doc.children.iter_mut().find(|c| c.class == "SongSequencer") {
+        song.write_tracks(seq);
+        seq.set("SongActive", "true");
+    }
+    ed.model.engine = 0;
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let hp = ed.app.root.find("TrackHeaderPanel").expect("song headers");
+    let names: Vec<String> = hp.children.iter().filter_map(|h| h.find("TrackNumberLabel")).map(|l| l.text.clone()).collect();
+    assert_eq!(names.get(1).map(String::as_str), Some("Pops"));
+    assert_eq!(names.get(5).map(String::as_str), Some("Engine 6"));
+    let body = path_of_overload(&ed.app.root, "SongBody").expect("song body");
+    let r = ed.app.abs_rect(&body);
+    let rh = ((r.h as f32 - 20.0) / 8.0).floor();
+    let px = ed.render_frame(1.0).clone();
+    let at = |x: f32, y: f32| {
+        let c = px.pixel((r.x as f32 + x) as u32, (r.y as f32 + y) as u32).unwrap();
+        (c.red(), c.green(), c.blue())
+    };
+    let styles = &ed.app.skin.styles;
+    let light = styles.colour("SongTrackPanelStyle0", "colFill", dreist_gui::Colour::BLACK);
+    let lane = at(r.w as f32 - 5.0, 20.0 + 4.5 * rh);
+    assert_eq!(lane, (light.r, light.g, light.b), "an empty lane in the track style's fill");
+    let border = styles.colour("SongPartStyle", "colBorder", dreist_gui::Colour::WHITE);
+    let zoom = super::song::DEFAULT_ZOOM;
+    // The wide part: its bottom strip, away from the grip.
+    let strip = at(zoom * 3.0, 20.0 + 3.0 * rh - 3.0);
+    assert_eq!(strip, (border.r, border.g, border.b), "the wide part's bottom strip");
+    // The narrow part (8 px): no strip.
+    let narrow = at(zoom * 0.25, 20.0 + 4.0 * rh - 4.0);
+    assert_ne!(narrow, (border.r, border.g, border.b), "no strip on a narrow part");
+}
+
 #[test]
 fn graph_rec_knob_writes_the_current_step() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };

@@ -36,6 +36,8 @@ const TIMELINE_H: f32 = 20.0;
 /// Editor tab page id of the song panel.
 const SONG_TAB: usize = 2;
 const PART_STYLE: &str = "SongPartStyle";
+/// Pixels per quarter note until the view is zoomed.
+pub(crate) const DEFAULT_ZOOM: f32 = 16.0;
 
 /// [re:207106] (left-button operation per tool [re:588ddb]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +185,64 @@ fn in_clip(p: &Painter, r: RectF) -> bool {
     x1 > cx as f32 && x0 < (cx + cw) as f32 && y1 > cy as f32 && y0 < (cy + ch) as f32
 }
 
+/// One pattern section of a song part ([re:397b00],
+/// `DrawPartPatternSection`): a strip of `bar` px (the style's corner
+/// rounding) along the bottom in `border` with a four-line grip in `grip`,
+/// rounded at the part's ends and ramped where a pattern starts or ends
+/// inside it; a solid line at the part's ends and a dashed one between
+/// pattern repeats. `at` is (x0, x1, lane top, lane height), `ends` is
+/// (part start, part end, pattern start, pattern end).
+fn draw_part_section(p: &mut Painter, at: (f32, f32, f32, f32), ends: (bool, bool, bool, bool), bar: f32, border: Colour, grip: Colour) {
+    let (x0, x1, top, h) = at;
+    let (part_start, part_end, pat_start, pat_end) = ends;
+    let bottom = top + h;
+    let bar_y = bottom - bar;
+    let bx0 = x0 + if pat_start { bar } else { 1.0 };
+    let bx1 = x1 - if pat_end { bar } else { 0.0 };
+    if bx1 > bx0 {
+        p.fill_rect(RectF::new(bx0, bar_y, bx1 - bx0, bar), border);
+        if bx1 - bx0 > 7.0 {
+            let c = ((bx0 + bx1 - 7.0) / 2.0).floor();
+            for k in 0..4 {
+                let gx = c + 2.0 * k as f32 + 0.5;
+                p.line(gx, bar_y + 2.0, gx, bottom - 2.0, grip, 1.0);
+            }
+        }
+    }
+    // The strip's ends: a quarter circle at the part's ends, a ramp where a
+    // pattern starts or ends inside the part.
+    let corner = |p: &mut Painter, x: f32, left: bool, round: bool| {
+        if round {
+            let clip = p.push_clip((p.tx + if left { x } else { x - bar }) as i32, (p.ty + bar_y) as i32, bar as i32, bar as i32);
+            p.fill_ellipse(RectF::new(if left { x } else { x - 2.0 * bar }, bottom - 2.0 * bar, 2.0 * bar, 2.0 * bar), border);
+            p.pop_clip(clip);
+        } else {
+            let inner = if left { x + bar } else { x - bar };
+            p.fill_polygon(&[(x, bar_y), (inner, bar_y), (inner, bottom)], border);
+        }
+    };
+    if pat_start {
+        corner(p, x0, true, part_start);
+    }
+    if pat_end {
+        corner(p, x1, false, part_end);
+    }
+    // Section edges.
+    if part_start {
+        p.fill_rect(RectF::new(x0, top, 1.0, h - if pat_start { bar } else { 0.0 }), border);
+    }
+    let end_h = h - if pat_end { bar } else { 0.0 };
+    if part_end {
+        p.fill_rect(RectF::new(x1 - 1.0, top, 1.0, end_h), border);
+    } else {
+        let mut yy = top;
+        while yy < top + end_h {
+            p.fill_rect(RectF::new(x1 - 1.0, yy, 1.0, 2.0f32.min(top + end_h - yy)), border);
+            yy += 4.0;
+        }
+    }
+}
+
 fn row_h(c: &Ctrl) -> f32 {
     ((c.rect.h as f32 - TIMELINE_H) / ENGINES as f32).floor().max(12.0)
 }
@@ -247,7 +307,7 @@ impl SongPanel {
         Ok(SongPanel {
             page: page.to_vec(),
             named: Default::default(),
-            zoom: 16.0,
+            zoom: DEFAULT_ZOOM,
             insert_pattern: 0,
             erase: false,
             anchor: None,
@@ -590,8 +650,21 @@ impl SongPanel {
         }
         if let Some(hp) = page.find_mut("TrackHeaderPanel") {
             for h in &mut hp.children {
-                let sel = h.attr("songTrack").and_then(|v| v.parse::<usize>().ok()) == Some(model.engine);
-                h.style = if sel { "SongTrackPanelSelectedStyle" } else { "SongTrackPanelStyle0" }.into();
+                let track = h.attr("songTrack").and_then(|v| v.parse::<usize>().ok());
+                let sel = track == Some(model.engine);
+                h.style = if sel {
+                    "SongTrackPanelSelectedStyle"
+                } else if track.unwrap_or(0) % 2 == 0 {
+                    "SongTrackPanelStyle0"
+                } else {
+                    "SongTrackPanelStyle1"
+                }
+                .into();
+                // [re:2d2c90]: the header shows the engine's name ("Engine
+                // n" without one).
+                if let (Some(t), Some(l)) = (track, h.find_mut("TrackNumberLabel")) {
+                    l.text = model.engine_name(t);
+                }
             }
         }
     }
@@ -1170,10 +1243,19 @@ impl SongPanel {
         let off = self.scroll * self.zoom;
         // Track rows.
         for e in 0..ENGINES {
-            let st = if e == model.engine { "SongTrackPanelSelectedStyle" } else { "SongBodyPanelStyle" };
+            // [re:2d2c90]: the lanes take the track styles as the headers do
+            // (light, the selected track's a shade darker); the body panel
+            // over them is transparent and draws the row lines.
+            let st = if e == model.engine {
+                "SongTrackPanelSelectedStyle"
+            } else if e % 2 == 0 {
+                "SongTrackPanelStyle0"
+            } else {
+                "SongTrackPanelStyle1"
+            };
             let y = TIMELINE_H + e as f32 * rh;
             p.fill_rect(RectF::new(0.0, y, w, rh), s.colour(st, "colFill", Colour::WHITE));
-            let b = s.colour(st, "colBorder", Colour::BLACK);
+            let b = s.colour("SongBodyPanelStyle", "colBorder", Colour::BLACK);
             p.line(0.0, y + rh - 0.5, w, y + rh - 0.5, b, 1.0);
         }
         // Timeline + grid.
@@ -1210,6 +1292,7 @@ impl SongPanel {
         let pfont = s.font(PART_STYLE);
         let radius = s.float(PART_STYLE, "realCornerRounding", 7.0).floor().min(rh / 2.0);
         let sel_col = s.colour(PART_STYLE, "colSelected", pink);
+        let grip = s.colour(PART_STYLE, "colAltBorder", Colour::WHITE);
         for (e, parts) in song.tracks.iter().enumerate() {
             let y = TIMELINE_H + e as f32 * rh;
             for part in parts {
@@ -1219,7 +1302,8 @@ impl SongPanel {
                 if x1 < 0.0 || x0 > w {
                     continue;
                 }
-                let rect = RectF::new(x0.round() - 1.0, y + 1.0, (x1 - x0).round() + 1.0, rh - 2.0);
+                let (px0, px1) = (x0.round(), x1.round());
+                let rect = RectF::new(px0 - 1.0, y + 1.0, px1 - px0 + 1.0, rh - 2.0);
                 // Partial frames (the playhead) clip most parts away.
                 if !in_clip(p, RectF::new(rect.x - 1.0, y, rect.w + 2.0, rh)) {
                     continue;
@@ -1227,20 +1311,37 @@ impl SongPanel {
                 let selected = self.selected.contains(&(e, key(part.start)));
                 let base = if selected { sel_col } else { fill };
                 let col = if part.mute { base.with_alpha(base.f_alpha() * 0.5) } else { base };
-                p.fill_rounded(rect, radius, [true; 4], col);
-                p.stroke_rounded(rect.inset(0.5), radius, [true; 4], border, 1.0);
-                // Pattern repeat dividers.
-                let plen = cycle_qn(model, e, part.pattern) as f32;
-                if plen > 0.0 {
-                    // Pattern starts after the phase offset.
-                    let mut t = start as f32 + (plen - (part.phase as f32).rem_euclid(plen)) % plen;
-                    if t <= start as f32 + 1e-3 {
+                let plen = cycle_qn(model, e, part.pattern);
+                // [re:396d50]: parts narrower than 17 px or whose pattern
+                // spans 16 px or less (`IsPartTooNarrowForPhaseChange`
+                // 0x503f0) draw as a box; the others as pattern sections,
+                // each with the dark bottom strip and its grip.
+                let narrow = px1 - px0 < 17.0 || plen <= 0.0 || self.zoom * (plen.floor() as f32) <= 16.0 || part.pattern == STOP_PART;
+                if narrow {
+                    p.fill_rounded(rect, radius, [true; 4], col);
+                    p.stroke_rounded(rect.inset(0.5), radius, [true; 4], border, 1.0);
+                } else {
+                    let lane = RectF::new(px0, y, px1 - px0, rh);
+                    p.fill_rect(lane, col);
+                    p.fill_rect(RectF::new(px0, y, px1 - px0, 1.0), border);
+                    let (start_qn, end_qn) = (start, start + part.length);
+                    let phase = part.phase;
+                    let first = if phase > 0.0 && plen - phase > 0.0 { plen - phase } else { 0.0 };
+                    let mut sections = Vec::new();
+                    if first > 0.0 {
+                        sections.push((start_qn, (start_qn + first).min(end_qn), false, start_qn + first <= end_qn));
+                    }
+                    let mut t = start_qn + first;
+                    while t < end_qn - 1e-9 {
+                        sections.push((t, (t + plen).min(end_qn), true, t + plen <= end_qn));
                         t += plen;
                     }
-                    while t < (start + part.length) as f32 - 1e-3 {
-                        let dx = (t * self.zoom - off).round() + 0.5;
-                        p.line(dx, y + 4.0, dx, y + rh - 4.0, border.with_alpha(0.4), 1.0);
-                        t += plen;
+                    let x_of = |t: f64| (t as f32 * self.zoom - off).round();
+                    for (a, b, starts_pattern, ends_pattern) in sections {
+                        let (sx0, sx1) = (x_of(a), x_of(b));
+                        let part_start = (a - start_qn).abs() < 1e-9;
+                        let part_end = b >= end_qn - 1e-9;
+                        draw_part_section(p, (sx0, sx1, y, rh), (part_start, part_end, starts_pattern, ends_pattern), radius, border, grip);
                     }
                 }
                 let name = if part.pattern == STOP_PART {

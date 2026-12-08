@@ -547,6 +547,54 @@ fn pattern_rows_run_bottom_up() {
     }
 }
 
+/// The song page: headers show the engine names and follow a rename,
+/// sectioned parts (bottom strip and grip) and narrow ones repaint cleanly
+/// while selected and moved, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn song_headers_and_part_strips() {
+    use dreist_gui::app::MouseButton;
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        {
+            let m = &mut d.s.ed.model;
+            m.engine_mut(2).set("Name", "Vocals");
+            if !m.doc.children.iter().any(|c| c.class == "SongSequencer") {
+                m.doc.children.push(dreist_formats::Node::new("SongSequencer", Some("SongSequencer")));
+            }
+            let mut song = m.doc.children.iter().find(|c| c.class == "SongSequencer").map(dreist_engine::song::Song::from_node).unwrap();
+            song.add_part(2, dreist_engine::song::SongPart { start: 4.0, length: 16.0, pattern: 0, phase: 2.0, mute: false });
+            song.add_part(3, dreist_engine::song::SongPart { start: 0.0, length: 0.5, pattern: 0, phase: 0.0, mute: false });
+            if let Some(seq) = m.doc.children.iter_mut().find(|c| c.class == "SongSequencer") {
+                song.write_tracks(seq);
+                seq.set("SongActive", "true");
+            }
+        }
+        let Some(body) = open_tab_with(&mut d, "SongBody") else { return };
+        d.s.ed.sync();
+        d.frame();
+        let label = |d: &mut Driver<Hosted>, t: usize| {
+            let hp = d.app().root.find("TrackHeaderPanel").expect("song headers");
+            hp.children.get(t).and_then(|h| h.find("TrackNumberLabel")).map(|l| l.text.clone()).unwrap_or_default()
+        };
+        assert_eq!(label(&mut d, 2), "Vocals");
+        assert_eq!(label(&mut d, 0), "Engine 1");
+        d.step("rename engine 1");
+        d.s.ed.model.engine_mut(0).set("Name", "Rev");
+        d.s.ed.sync();
+        d.frame();
+        assert_eq!(label(&mut d, 0), "Rev");
+        let r = d.app().abs_rect(&body);
+        let rh = ((r.h as f32 - 20.0) / 8.0).floor();
+        let y = r.y as f32 + 20.0 + 2.5 * rh;
+        d.step("select the sectioned part");
+        d.click_at(r.x as f32 + 10.0 * 16.0, y, MouseButton::Left);
+        d.step("select the narrow part");
+        d.click_at(r.x as f32 + 4.0, y + rh, MouseButton::Left);
+        d.assert_clean();
+    }
+}
+
 /// Rename engine: the name box opens whole over the engine (not clipped by
 /// its cell nor drawn under its buttons) and shows the text as it is
 /// typed; Enter renames the engine.
