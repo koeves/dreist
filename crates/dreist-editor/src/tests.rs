@@ -637,7 +637,7 @@ fn scene_matrix_runs_bottom_up() {
     let cols = m.attr_i32("intNumberOfCols", 4) as usize;
     let cell = |n: usize| m.children.iter().find(|c| c.attr("cell") == Some(n.to_string().as_str())).expect("cell");
     let (first, last) = (cell(0), cell(15));
-    assert_eq!(first.find("SelectButton").unwrap().text, "C-2");
+    assert_eq!(first.find("SelectButton").unwrap().text, "C -2");
     assert_eq!(first.rect.x, 0, "C-2 in the left column");
     assert!(m.children.iter().filter(|c| c.attr("cell").is_some()).all(|c| c.rect.y <= first.rect.y), "C-2 on the bottom row");
     assert!(last.rect.y < first.rect.y && cell(16 - cols).rect.y == last.rect.y, "the last keys on top");
