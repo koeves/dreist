@@ -512,6 +512,47 @@ fn everyday_work(d: &mut Driver<Hosted>, dir: &std::path::Path, files: &[std::pa
     }
 }
 
+/// Check boxes draw their tick through the check-box renderer, and the
+/// slicer shows Bars / Beats with two decimals, as the original does; each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn checkboxes_tick_and_slicer_bars_show_decimals() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("slicer-boxes");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the samples folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
+    let rel = d.app().ctrl(&page).and_then(|c| c.path_of("SliceModeButton")).expect("Slice");
+    d.step("click Slice");
+    d.click(&[page, rel].concat());
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    d.step("press browser row 1");
+    d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * 1.0, MouseButton::Left);
+    d.settle(30);
+    assert!(d.s.ed.slicer.open, "the slicer is open");
+    let auto = d.app().root.path_of("AutoDetect").expect("Auto");
+    assert_eq!(d.app().ctrl(&auto).and_then(|c| c.attr("renderer")), Some("CheckBoxButtonRenderer"));
+    d.step("click Auto");
+    d.click(&auto);
+    d.settle(10);
+    for name in ["BarsBox", "BeatsBox"] {
+        let p = d.app().root.path_of(name).expect(name);
+        let t = d.app().ctrl(&p).expect(name).text.clone();
+        let (_, frac) = t.split_once('.').unwrap_or_else(|| panic!("{name} {t:?} has decimals"));
+        assert_eq!(frac.len(), 2, "{name} {t:?}");
+    }
+    d.assert_clean();
+    let _ = files;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Dreist #198: the pattern grid lists the pads bottom-up. A click on the
 /// bottom row sets the bank's first pad, one on the top row its highest,
 /// in Tracks and MultiTrack view, each frame checked.
