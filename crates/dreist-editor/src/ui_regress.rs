@@ -1068,6 +1068,36 @@ fn everyday_work_at_fractional_ui_scales() {
     run_configs("ui-scales", &[(None, 1.0, 125), (Some((1300, 800)), 2.0, 150), (None, 1.0, 75)]);
 }
 
+/// Mapping tab: a master gain binding shows its Min/Max as integer
+/// steppers (−100 and 6 dB), and dragging Max down changes it, each frame
+/// checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn mapping_min_max_are_integer_steppers() {
+    let Some(mut d) = driver(1.0) else { return };
+    let proto = dreist_engine::binding::Message::new(0xa5, &[], &[0.0]);
+    crate::midimap::add_binding(&mut d.s.ed.model.doc, true, 0, 7, &proto, 0, "Global", "Master Level", "Continuous");
+    let table = open_tab_with(&mut d, "MIDIMapTable").expect("mapping table");
+    let row = crate::midimap::rows(&d.s.ed.model.doc)[0].clone();
+    assert_eq!((crate::midimap::binding_text(&row, row.min).as_str(), crate::midimap::binding_text(&row, row.max).as_str()), ("-100", "6"));
+    let r = d.app().abs_rect(&table);
+    // Max: the 6th column, after Clear 40, Locale 170, Path, Name 170, Min 90.
+    let max_x = {
+        let mut x = r.x as f32;
+        let w = d.s.ed.midimap.as_ref().map(|m| m.column_widths()).unwrap_or_default();
+        for cw in w.iter().take(5) {
+            x += cw;
+        }
+        x + 20.0
+    };
+    let y = r.y as f32 + 30.0;
+    d.step("drag Max down");
+    d.drag((max_x, y), (max_x, y + 40.0), 4);
+    let row = crate::midimap::rows(&d.s.ed.model.doc)[0].clone();
+    assert!(row.max < 1.0, "Max moved: {}", row.max);
+    d.assert_clean();
+}
+
 /// The slicer's play position (#165): a browser preview of the slicer's
 /// file moves the marker frame by frame, another sample or the end of the
 /// preview takes it away, and each move repaints only its strips.
