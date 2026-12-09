@@ -879,6 +879,75 @@ fn slicer_stereo_lanes_repaint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The mouse wheel over the slicer's waveform zooms in and out about the
+/// pointer, and with Shift scrolls the view, as the original's wave
+/// display does. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_wheel_zooms_and_scrolls_the_wave() {
+    let (dir, _) = samples("wheel-zoom");
+    let f = dir.join("ten seconds.wav");
+    let left: Vec<f32> = (0..441000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &left).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer");
+    assert!(d.s.ed.open_slicer(&f));
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(600) {
+        for ev in d.app().animate() {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+    fn by(c: &Ctrl, o: &str, p: &mut Vec<usize>) -> Option<Vec<usize>> {
+        if c.overload == o {
+            return Some(p.clone());
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            p.push(i);
+            if let Some(r) = by(k, o, p) {
+                return Some(r);
+            }
+            p.pop();
+        }
+        None
+    }
+    let wave = [ov.clone(), by(d.app().ctrl(&ov).unwrap(), "SliceWaveEditor", &mut Vec::new()).expect("wave")].concat();
+    let r = d.app().abs_rect(&wave);
+    let full = d.s.ed.slicer.view();
+    assert_eq!(full, (0, 441000));
+    d.step("wheel up over the left quarter");
+    d.move_to(r.x as f32 + r.w as f32 * 0.25, r.y as f32 + r.h as f32 / 2.0);
+    d.wheel(0.0, 1.0);
+    let (a, b) = d.s.ed.slicer.view();
+    assert!(b - a < 441000 * 6 / 10 && b - a > 441000 * 4 / 10, "zoomed in by 2: {a}..{b}");
+    assert!(a > 0 && a < 441000 / 4 && b > 441000 / 4, "about the pointer: {a}..{b}");
+    d.step("shift-wheel scrolls the view");
+    d.app().mods.shift = true;
+    d.wheel(0.0, 1.0);
+    d.app().mods.shift = false;
+    let (a2, b2) = d.s.ed.slicer.view();
+    assert!(a2 > a && (b2 - a2).abs_diff(b - a) <= 1, "scrolled right, same size: {a}..{b} -> {a2}..{b2}");
+    d.step("wheel up at 90% of the view keeps the frame under the pointer");
+    let px = r.x as f32 + r.w as f32 * 0.9;
+    d.move_to(px, r.y as f32 + r.h as f32 / 2.0);
+    let under = a2 as f32 + (b2 - a2) as f32 * 0.9;
+    d.wheel(0.0, 1.0);
+    let (a4, b4) = d.s.ed.slicer.view();
+    assert!(b4 - a4 < (b2 - a2) * 6 / 10, "zoomed in again: {a4}..{b4}");
+    let at = (under - a4 as f32) / (b4 - a4) as f32;
+    assert!((at - 0.9).abs() < 0.03, "frame {under} sits at {at} of {a4}..{b4}, not under the pointer");
+    let (a2, b2) = (a4, b4);
+    d.step("wheel down zooms back out");
+    d.wheel(0.0, -1.0);
+    let (a3, b3) = d.s.ed.slicer.view();
+    assert!(b3 - a3 > b2 - a2, "zoomed out: {a3}..{b3}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn run_configs(name: &str, configs: &[Config]) {
     for (k, &(size, scale, ui)) in configs.iter().enumerate() {
         let (dir, files) = samples(&format!("{name}-{k}"));
