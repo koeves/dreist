@@ -1020,6 +1020,36 @@ fn slicer_cancel_after_switching_files_undoes_extractions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The pattern grid shows the play column on step 1 while stopped and on
+/// the playing step while playing, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn pattern_play_column_shows_when_stopped() {
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = find(&mut d, "PatternGrid").expect("pattern grid");
+    d.frame();
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).expect("layout");
+    let r = d.app().abs_rect(&grid);
+    let (first, _) = d.s.ed.model.visible_pads();
+    let at = |d: &mut Driver<Hosted>, step: usize| {
+        let (x, y) = (r.x as f32 + lay.step_x(step) + lay.step_w / 2.0, r.y as f32 + lay.row_y(lay.row_of(first + 5)) + lay.row_h / 2.0);
+        d.s.ed.app.dirty = true;
+        d.s.ed.render_frame(1.0).pixel(x as u32, y as u32).unwrap()
+    };
+    assert_ne!(at(&mut d, 0), at(&mut d, 1), "stopped: column on step 1");
+    d.step("play a step");
+    d.s.playing = true;
+    d.frame();
+    assert_ne!(at(&mut d, 1), at(&mut d, 0), "playing: column on step 2");
+    assert_eq!(at(&mut d, 0), at(&mut d, 2), "the stopped column has gone");
+    d.step("stop");
+    d.s.playing = false;
+    d.s.ed.set_playback(false, [None; 8], None);
+    d.frame();
+    assert_ne!(at(&mut d, 0), at(&mut d, 1), "stopped again: column back on step 1");
+    d.assert_clean();
+}
+
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn everyday_work_at_the_default_size() {
