@@ -1085,7 +1085,11 @@ impl Slicer {
                 } else {
                     let r = app.abs_rect(path);
                     let x = app.mouse_pos().0 - r.x as f32;
-                    let anchor = self.frame_at(x, r.w as f32) as f32 / self.frames().max(1) as f32;
+                    // The pointer's place in the view: the frame under it
+                    // stays there ([re:5b0e7c] the buttons pass 0.5, the
+                    // view's middle).
+                    let (a, b) = self.view;
+                    let anchor = (self.frame_at(x, r.w as f32) as f32 - a as f32) / b.saturating_sub(a).max(1) as f32;
                     self.zoom_about(if *dy > 0.0 { 2.0 } else { 0.5 }, anchor, tw);
                 }
                 true

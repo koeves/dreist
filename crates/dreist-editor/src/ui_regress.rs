@@ -765,6 +765,16 @@ fn slicer_wheel_zooms_and_scrolls_the_wave() {
     d.app().mods.shift = false;
     let (a2, b2) = d.s.ed.slicer.view();
     assert!(a2 > a && (b2 - a2).abs_diff(b - a) <= 1, "scrolled right, same size: {a}..{b} -> {a2}..{b2}");
+    d.step("wheel up at 90% of the view keeps the frame under the pointer");
+    let px = r.x as f32 + r.w as f32 * 0.9;
+    d.move_to(px, r.y as f32 + r.h as f32 / 2.0);
+    let under = a2 as f32 + (b2 - a2) as f32 * 0.9;
+    d.wheel(0.0, 1.0);
+    let (a4, b4) = d.s.ed.slicer.view();
+    assert!(b4 - a4 < (b2 - a2) * 6 / 10, "zoomed in again: {a4}..{b4}");
+    let at = (under - a4 as f32) / (b4 - a4) as f32;
+    assert!((at - 0.9).abs() < 0.03, "frame {under} sits at {at} of {a4}..{b4}, not under the pointer");
+    let (a2, b2) = (a4, b4);
     d.step("wheel down zooms back out");
     d.wheel(0.0, -1.0);
     let (a3, b3) = d.s.ed.slicer.view();
