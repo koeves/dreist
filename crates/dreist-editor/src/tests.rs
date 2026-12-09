@@ -4689,11 +4689,12 @@ fn selection_drags_move_and_alt_copies() {
         mouse(&mut ed, MouseKind::Up, 0, s);
     }
     assert_eq!(on(&ed), vec![(0, 0), (0, 2)]);
-    // Shift-drag a band over both.
+    // Shift-drag a band over both (from a step that is off: Shift on a
+    // step that is on drags it).
     ed.app.mods.shift = true;
-    mouse(&mut ed, MouseKind::Down, 0, 0);
-    mouse(&mut ed, MouseKind::Drag, 0, 3);
-    mouse(&mut ed, MouseKind::Up, 0, 3);
+    mouse(&mut ed, MouseKind::Down, 0, 3);
+    mouse(&mut ed, MouseKind::Drag, 0, 0);
+    mouse(&mut ed, MouseKind::Up, 0, 0);
     ed.app.mods.shift = false;
     // Drag the selection one track down and one step right: it moves.
     mouse(&mut ed, MouseKind::Down, 0, 2);
