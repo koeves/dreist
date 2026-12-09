@@ -1827,6 +1827,50 @@ fn effect_panel_cut_copy_paste() {
     panic!("no effect panel found");
 }
 
+/// As the original, an effect chain shows six slots: an empty chain six
+/// Add buttons, and an effect added from the third one goes into slot 2
+/// with the others still empty around it.
+#[test]
+fn effect_chain_shows_six_slots() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 3;
+    ed.sync();
+    // The mixer's Effects mode.
+    let mg = ed.app.root.path_of("ModeGroup").expect("mode group");
+    let last = ed.app.ctrl(&mg).unwrap().children.len() - 1;
+    ed.handle(&UiEvent::Clicked { path: [mg, vec![last]].concat(), name: "x".into(), id: 0, on: true });
+    ed.sync();
+    let adds = |ed: &Editor| {
+        let mut v = Vec::new();
+        fn rec(app: &dreist_gui::app::App, c: &dreist_gui::Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if c.name == "AddButton" && c.class == "CtrlButton" && app.shown(path) {
+                out.push(path.clone());
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                rec(app, k, path, out);
+                path.pop();
+            }
+        }
+        rec(&ed.app, &ed.app.root, &mut Vec::new(), &mut v);
+        v.retain(|p| {
+            let mut q = p.clone();
+            q.pop();
+            ed.app.ctrl(&q).is_some_and(|c| c.attr("emptySlot").is_some())
+        });
+        v
+    };
+    let a = adds(&ed);
+    assert_eq!(a.len(), 6, "an empty chain shows six slots");
+    ed.handle(&UiEvent::Clicked { path: a[2].clone(), name: "AddButton".into(), id: 0, on: false });
+    ed.handle(&UiEvent::MenuSelected { anchor: a[2].clone(), name: "AddButton".into(), index: 0 });
+    ed.handle(&UiEvent::MenuSelected { anchor: a[2].clone(), name: "AddButton".into(), index: 0 });
+    ed.sync();
+    let fx = crate::fxchain::effects(&ed.model, crate::fxchain::Target::Layer(ed.model.engine, ed.model.pad[ed.model.engine], ed.model.layer[ed.model.engine]));
+    assert_eq!(fx.iter().map(|f| f.0).collect::<Vec<_>>(), [2], "the effect went into slot 2");
+    assert_eq!(adds(&ed).len(), 5);
+}
+
 #[test]
 fn track_length_marker_drag_and_reset() {
     use dreist_gui::app::MouseKind;
