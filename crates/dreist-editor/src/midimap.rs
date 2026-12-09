@@ -732,7 +732,7 @@ impl MidiMap {
             let cell = |i: usize| RectF::new(cols[i].0 + 4.0, y, cols[i].1 - 8.0, ROW);
             p.text(RectF::new(cols[0].0, y, cols[0].1, ROW), "\u{e922}", text, &icons, HAlign::Center, VAlign::Center);
             for (i, t) in [(1, row.locale()), (2, row.path.clone()), (3, row.name.clone())] {
-                let shown = p.fonts.shorten(&font, &t, cols[i].1 - 8.0, dreist_gui::style::Shorten::End);
+                let shown = p.fonts.shorten(&font, &t, cols[i].1 - 8.0, dreist_gui::style::Shorten::Ellipsis);
                 p.text(cell(i), &shown, text, &font, HAlign::Left, VAlign::Center);
             }
             if row.kind == 0 {

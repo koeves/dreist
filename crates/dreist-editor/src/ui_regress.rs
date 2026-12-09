@@ -1279,6 +1279,32 @@ fn hints_can_be_turned_off() {
     d.assert_clean();
 }
 
+/// The modulation source buttons cut a long name at the end without "...",
+/// as the original's "end" shortening does ("Low Pa" for "Low Pass").
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn source_buttons_cut_names_without_an_ellipsis() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("name macro 1");
+    d.s.ed.model.doc.set("Macro0Name", "Low Pass Filter Sweep");
+    d.s.ed.sync();
+    // The name was set on the model, not through the rename field.
+    let all = d.app().root.rect;
+    d.app().invalidate_rect(all);
+    d.frame();
+    let path = d.app().root.path_of("Src21").expect("macro 1 source button");
+    let c = d.app().ctrl(&path).expect("button").clone();
+    assert_eq!(c.text, "Low Pass Filter Sweep");
+    let app = d.app();
+    let styles = &app.skin.styles;
+    assert_eq!(styles.shorten(&c.style), dreist_gui::style::Shorten::End, "{} shortens at the end", c.style);
+    let font = styles.font(&c.style);
+    let shown = app.fonts.shorten(&font, &c.text, c.rect.w as f32, styles.shorten(&c.style));
+    assert!(!shown.contains("..."), "no ellipsis: {shown:?}");
+    assert!(!shown.is_empty() && c.text.starts_with(&shown) && shown.len() < c.text.len(), "the name's start: {shown:?}");
+    d.assert_clean();
+}
+
 /// Dreist #172: Tools › Keep slice info in the settings folder, picked
 /// from the menu (each frame checked), shows its check mark; the slicer's
 /// Done then saves into that folder, not next to the sample.
