@@ -459,6 +459,28 @@ fn selection_moves_show_while_dragging() {
     d.assert_clean();
 }
 
+/// Runs the slicer's slide in to its end, as the window host does: at
+/// least 600 ms, and on until the slice view stops moving (a slow machine
+/// draws fewer, longer frames; 15 s at most).
+fn slide_slicer_in(d: &mut Driver<Hosted>) {
+    let t = std::time::Instant::now();
+    let mut last = None;
+    loop {
+        for ev in d.app().animate() {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        // The slice view, which slides with its panel.
+        let now = find(d, "SliceWaveEditor").map(|w| d.app().abs_rect(&w));
+        let settled = now.is_some() && now == last;
+        last = now;
+        if (t.elapsed() >= std::time::Duration::from_millis(600) && settled) || t.elapsed() >= std::time::Duration::from_secs(15) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Points spread over the control at `path` (`cols` x `rows`, inside it).
 fn lattice(d: &mut Driver<Hosted>, path: &[usize], cols: usize, rows: usize) -> Vec<(f32, f32)> {
     let r = d.app().abs_rect(path);
@@ -848,14 +870,7 @@ fn slicer_stereo_lanes_repaint() {
     let Some(mut d) = driver(1.0) else { return };
     d.step("open the slicer on a stereo file");
     assert!(d.s.ed.open_slicer(&f));
-    let t = std::time::Instant::now();
-    while t.elapsed() < std::time::Duration::from_millis(600) {
-        for ev in d.app().animate() {
-            d.s.ed.handle(&ev);
-        }
-        d.frame();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    slide_slicer_in(&mut d);
     let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
     for (name, times) in [("ZoomInButton", 3), ("ZoomOutButton", 4)] {
         let Some(rel) = d.app().ctrl(&ov).and_then(|c| c.path_of(name)) else { continue };
@@ -892,14 +907,7 @@ fn slicer_wheel_zooms_and_scrolls_the_wave() {
     let Some(mut d) = driver(1.0) else { return };
     d.step("open the slicer");
     assert!(d.s.ed.open_slicer(&f));
-    let t = std::time::Instant::now();
-    while t.elapsed() < std::time::Duration::from_millis(600) {
-        for ev in d.app().animate() {
-            d.s.ed.handle(&ev);
-        }
-        d.frame();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    slide_slicer_in(&mut d);
     let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
     fn by(c: &Ctrl, o: &str, p: &mut Vec<usize>) -> Option<Vec<usize>> {
         if c.overload == o {
@@ -1245,15 +1253,7 @@ fn slicer_play_position_repaints() {
         let file = files[1].clone();
         d.step("open the slicer on a sample");
         assert!(d.s.ed.open_slicer(&file), "slicer opens");
-        let t = std::time::Instant::now();
-        while t.elapsed() < std::time::Duration::from_millis(600) {
-            // The slide in, advanced as the window host advances it.
-            for ev in d.app().animate() {
-                d.s.ed.handle(&ev);
-            }
-            d.frame();
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        slide_slicer_in(&mut d);
         let wave = find(&mut d, "SliceWaveEditor").expect("slice view");
         assert!(d.app().shown(&wave) && d.app().abs_rect(&wave).y >= 0, "the slice view has slid in");
         let ptr = 0x1000usize;
@@ -1762,14 +1762,7 @@ fn slicer_sensitivity_drag_loads_the_pads_on_release() {
     d.s.ed.browser.as_mut().expect("browser").auto_load = true;
     d.step("open the slicer with Auto load");
     assert!(d.s.ed.open_slicer(&f));
-    let t = std::time::Instant::now();
-    while t.elapsed() < std::time::Duration::from_millis(600) {
-        for ev in d.app().animate() {
-            d.s.ed.handle(&ev);
-        }
-        d.frame();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    slide_slicer_in(&mut d);
     let sl = d.app().root.path_of("Sensitivity").expect("slider");
     let r = d.app().abs_rect(&sl);
     let y = r.y as f32 + r.h as f32 / 2.0;
@@ -1803,14 +1796,7 @@ fn slicer_tools_have_no_frame() {
     let Some(mut d) = driver(1.0) else { return };
     d.step("open the slicer");
     assert!(d.s.ed.open_slicer(&files[1]));
-    let t = std::time::Instant::now();
-    while t.elapsed() < std::time::Duration::from_millis(600) {
-        for ev in d.app().animate() {
-            d.s.ed.handle(&ev);
-        }
-        d.frame();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    slide_slicer_in(&mut d);
     let g = d.app().root.path_of("ToolsButton").expect("tools");
     let r = d.app().abs_rect(&g);
     let last = d.app().ctrl(&g).and_then(|c| c.children.last()).map(|c| c.rect.x + c.rect.w).expect("buttons");
