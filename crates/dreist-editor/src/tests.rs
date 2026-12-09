@@ -10,6 +10,61 @@ fn demo(rel: &str) -> std::path::PathBuf {
 
 /// An editor on a factory project; `None` when the content or the skin is
 /// not installed.
+/// Turns the selected layer's filter on, so its knobs and menus are live.
+pub(crate) fn filter_on(ed: &mut Editor) {
+    let e = ed.model.engine;
+    let (pad, l) = (ed.model.pad[e], ed.model.layer[e]);
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("FilterActive", 1.0);
+    ed.sync();
+}
+
+/// The filter knobs and menus follow Filter Active (live in MIDI learn),
+/// the loop controls the Looping mode, and an empty layer's mixer strip
+/// is disabled, as in the original.
+#[test]
+fn layer_controls_disable_as_in_the_original() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let on = |ed: &Editor, n: &str| ed.app.ctrl(&ed.app.root.path_of(n).unwrap()).unwrap().enabled;
+    let filter = ["Cutoff", "Resonance", "FilterDrive", "FilterAlgorithm", "FilterType"];
+    let looping = ["SampleLoopStartPoint", "SampleLoopEndPoint", "XFadeLoopTime", "XFadeLoopCurve", "LoopInRelease", "AltLoopMode"];
+    assert!(filter.iter().chain(&looping).all(|n| !on(&ed, n)));
+    assert!(on(&ed, "VoiceGain") && on(&ed, "FilterActive") && on(&ed, "PlayMode"));
+    ed.learn.active = true;
+    ed.sync();
+    assert!(filter.iter().all(|n| on(&ed, n)) && looping.iter().all(|n| !on(&ed, n)));
+    ed.learn.active = false;
+    filter_on(&mut ed);
+    assert!(filter.iter().all(|n| on(&ed, n)));
+    let e = ed.model.engine;
+    let (pad, l) = (ed.model.pad[e], ed.model.layer[e]);
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("PlaybackMode", "Gated");
+    ed.sync();
+    assert!(looping.iter().all(|n| !on(&ed, n)));
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("PlaybackMode", "Looping");
+    ed.sync();
+    assert!(looping.iter().all(|n| on(&ed, n)));
+    // Layer Mixer strips: layer 0 loaded, the rest empty.
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", "Layer0").set("AudioFileName", "hit.wav");
+    ed.model.editor_tab = 3;
+    ed.sync();
+    let mut strips: Vec<(String, bool)> = Vec::new();
+    fn walk(c: &Ctrl, shown: bool, out: &mut Vec<(String, bool)>) {
+        let shown = shown && c.visible;
+        if shown && matches!(c.name.as_str(), "PanKnob" | "GainSlider" | "MuteButton" | "SoloButton" | "OutputCombo") {
+            out.push((c.name.clone(), c.enabled));
+        }
+        for k in &c.children {
+            walk(k, shown, out);
+        }
+    }
+    walk(&ed.app.root, true, &mut strips);
+    let pans: Vec<bool> = strips.iter().filter(|(n, _)| n == "PanKnob").map(|s| s.1).collect();
+    assert_eq!(pans.len(), 8, "{strips:?}");
+    assert_eq!(pans, [true, false, false, false, false, false, false, false]);
+    assert_eq!(strips.iter().filter(|s| !s.1).count(), 7 * 5, "{strips:?}");
+}
+
 fn demo_editor(rel: &str) -> Option<Editor> {
     let proj = dreist_formats::Project::load(&demo(rel)).ok()?;
     Editor::new(dreist_gui::skin::default_theme(), Model::new(proj.raw)).ok()
@@ -575,6 +630,53 @@ fn song_view_shows_only_parts_being_recorded() {
     assert!(shot(&mut ed) != before, "the part being recorded shows");
 }
 
+/// The song page as the original draws it: track headers show the engine
+/// names ("Engine n" without one), empty lanes are light (the track styles'
+/// fill), and a part wide enough for its pattern sections carries the dark
+/// bottom strip, a narrow one does not.
+#[test]
+fn song_page_names_lanes_and_part_strips() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.engine_mut(1).set("Name", "Pops");
+    if !ed.model.doc.children.iter().any(|c| c.class == "SongSequencer") {
+        ed.model.doc.children.push(dreist_formats::Node::new("SongSequencer", Some("SongSequencer")));
+    }
+    let mut song = ed.model.doc.children.iter().find(|c| c.class == "SongSequencer").map(dreist_engine::song::Song::from_node).unwrap();
+    song.add_part(2, dreist_engine::song::SongPart { start: 0.0, length: 16.0, pattern: 0, phase: 0.0, mute: false });
+    song.add_part(3, dreist_engine::song::SongPart { start: 0.0, length: 0.5, pattern: 0, phase: 0.0, mute: false });
+    if let Some(seq) = ed.model.doc.children.iter_mut().find(|c| c.class == "SongSequencer") {
+        song.write_tracks(seq);
+        seq.set("SongActive", "true");
+    }
+    ed.model.engine = 0;
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let hp = ed.app.root.find("TrackHeaderPanel").expect("song headers");
+    let names: Vec<String> = hp.children.iter().filter_map(|h| h.find("TrackNumberLabel")).map(|l| l.text.clone()).collect();
+    assert_eq!(names.get(1).map(String::as_str), Some("Pops"));
+    assert_eq!(names.get(5).map(String::as_str), Some("Engine 6"));
+    let body = path_of_overload(&ed.app.root, "SongBody").expect("song body");
+    let r = ed.app.abs_rect(&body);
+    let rh = ((r.h as f32 - 20.0) / 8.0).floor();
+    let px = ed.render_frame(1.0).clone();
+    let at = |x: f32, y: f32| {
+        let c = px.pixel((r.x as f32 + x) as u32, (r.y as f32 + y) as u32).unwrap();
+        (c.red(), c.green(), c.blue())
+    };
+    let styles = &ed.app.skin.styles;
+    let light = styles.colour("SongTrackPanelStyle0", "colFill", dreist_gui::Colour::BLACK);
+    let lane = at(r.w as f32 - 5.0, 20.0 + 4.5 * rh);
+    assert_eq!(lane, (light.r, light.g, light.b), "an empty lane in the track style's fill");
+    let border = styles.colour("SongPartStyle", "colBorder", dreist_gui::Colour::WHITE);
+    let zoom = super::song::DEFAULT_ZOOM;
+    // The wide part: its bottom strip, away from the grip.
+    let strip = at(zoom * 3.0, 20.0 + 3.0 * rh - 3.0);
+    assert_eq!(strip, (border.r, border.g, border.b), "the wide part's bottom strip");
+    // The narrow part (8 px): no strip.
+    let narrow = at(zoom * 0.25, 20.0 + 4.0 * rh - 4.0);
+    assert_ne!(narrow, (border.r, border.g, border.b), "no strip on a narrow part");
+}
+
 #[test]
 fn graph_rec_knob_writes_the_current_step() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
@@ -624,6 +726,24 @@ fn scene_copy_paste_and_activity() {
     ed.sync();
     let label = ed.app.ctrl(&cell(1)).unwrap().find("ActivityLabel").unwrap();
     assert_eq!(label.text, "\u{25b6}");
+}
+
+/// The scene matrix runs bottom-up like the pads: the bank's first scene
+/// (C-2) is the bottom-left cell, the last row of keys on top.
+#[test]
+fn scene_matrix_runs_bottom_up() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 1;
+    ed.sync();
+    let m = ed.app.root.find("ScenesPanel").expect("scene matrix");
+    let cols = m.attr_i32("intNumberOfCols", 4) as usize;
+    let cell = |n: usize| m.children.iter().find(|c| c.attr("cell") == Some(n.to_string().as_str())).expect("cell");
+    let (first, last) = (cell(0), cell(15));
+    assert_eq!(first.find("SelectButton").unwrap().text, "C -2");
+    assert_eq!(first.rect.x, 0, "C-2 in the left column");
+    assert!(m.children.iter().filter(|c| c.attr("cell").is_some()).all(|c| c.rect.y <= first.rect.y), "C-2 on the bottom row");
+    assert!(last.rect.y < first.rect.y && cell(16 - cols).rect.y == last.rect.y, "the last keys on top");
+    assert!(cell(1).rect.x > first.rect.x && cell(1).rect.y == first.rect.y, "keys run left to right");
 }
 
 #[test]
@@ -780,6 +900,46 @@ fn mixer_output_menu_routes_the_channel() {
     }
     assert!(find(&ed.model.doc), "a channel routed to Sub output 2");
     assert_eq!(super::mixer::output_items()[3], "S 2");
+}
+
+/// The global mixer's engine and aux output menus list no Parent: an
+/// unrouted engine or aux reads "Master", and the menu starts at Master.
+/// Pad and layer strips keep Parent.
+#[test]
+fn global_mixer_outputs_read_master() {
+    use super::mixer::{Channel, output_text};
+    assert_eq!(output_text(Channel::Engine(0), 0), "Master");
+    assert_eq!(output_text(Channel::Aux(0), 0), "Master");
+    assert_eq!(output_text(Channel::Engine(0), 3), "S 2");
+    assert_eq!(output_text(Channel::Pad(0), 0), "Parent");
+    assert_eq!(output_text(Channel::Layer(0), 0), "Parent");
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 5;
+    ed.sync();
+    // The shown strips' combos (hidden pages pruned).
+    fn shown(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, String)>) {
+        if !c.visible {
+            return;
+        }
+        if c.name == "OutputCombo" {
+            out.push((path.clone(), c.text.clone()));
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            path.push(i);
+            shown(k, path, out);
+            path.pop();
+        }
+    }
+    let mut combos = Vec::new();
+    shown(&ed.app.root, &mut Vec::new(), &mut combos);
+    assert!(!combos.is_empty() && combos.iter().all(|(_, t)| t == "Master"), "global mixer outputs: {combos:?}");
+    // The menu starts at Master: its third item routes the engine to S 2.
+    let (c, _) = combos[0].clone();
+    ed.handle(&UiEvent::Clicked { path: c.clone(), name: "OutputCombo".into(), id: 0, on: false });
+    assert_eq!(ed.app.menu.as_ref().and_then(|m| m.items.first().cloned()).as_deref(), Some("Master"));
+    ed.handle(&UiEvent::MenuSelected { anchor: c, name: "OutputCombo".into(), index: 2 });
+    let engine = ed.model.doc.children.iter().find(|n| n.class == "Engine" && n.name.as_deref() == Some("Engine0"));
+    assert_eq!(engine.and_then(|n| n.attr("OutputLocation")), Some("Sub output 2"));
 }
 
 /// Dreist #186: the Layer Mixer's pan knobs show the layers' pan
@@ -1408,6 +1568,7 @@ fn hovering_a_modulated_layer_knob_outlines_its_sources() {
     let key = dreist_engine::engine::doc::attr_name(dreist_formats::LayerParam::FilterCutoff.name(), 3).unwrap();
     let layer = ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}"));
     layer.set(&key, 0.4);
+    filter_on(&mut ed);
     let style = |ed: &Editor, n: &str| ed.app.ctrl(&ed.app.root.path_of(n).unwrap()).unwrap().style.clone();
     let knob = ed.app.root.path_of("Cutoff").unwrap();
     let (x, y) = ed.app.origin(&knob);
@@ -1664,6 +1825,50 @@ fn effect_panel_cut_copy_paste() {
         return;
     }
     panic!("no effect panel found");
+}
+
+/// As the original, an effect chain shows six slots: an empty chain six
+/// Add buttons, and an effect added from the third one goes into slot 2
+/// with the others still empty around it.
+#[test]
+fn effect_chain_shows_six_slots() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 3;
+    ed.sync();
+    // The mixer's Effects mode.
+    let mg = ed.app.root.path_of("ModeGroup").expect("mode group");
+    let last = ed.app.ctrl(&mg).unwrap().children.len() - 1;
+    ed.handle(&UiEvent::Clicked { path: [mg, vec![last]].concat(), name: "x".into(), id: 0, on: true });
+    ed.sync();
+    let adds = |ed: &Editor| {
+        let mut v = Vec::new();
+        fn rec(app: &dreist_gui::app::App, c: &dreist_gui::Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if c.name == "AddButton" && c.class == "CtrlButton" && app.shown(path) {
+                out.push(path.clone());
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                rec(app, k, path, out);
+                path.pop();
+            }
+        }
+        rec(&ed.app, &ed.app.root, &mut Vec::new(), &mut v);
+        v.retain(|p| {
+            let mut q = p.clone();
+            q.pop();
+            ed.app.ctrl(&q).is_some_and(|c| c.attr("emptySlot").is_some())
+        });
+        v
+    };
+    let a = adds(&ed);
+    assert_eq!(a.len(), 6, "an empty chain shows six slots");
+    ed.handle(&UiEvent::Clicked { path: a[2].clone(), name: "AddButton".into(), id: 0, on: false });
+    ed.handle(&UiEvent::MenuSelected { anchor: a[2].clone(), name: "AddButton".into(), index: 0 });
+    ed.handle(&UiEvent::MenuSelected { anchor: a[2].clone(), name: "AddButton".into(), index: 0 });
+    ed.sync();
+    let fx = crate::fxchain::effects(&ed.model, crate::fxchain::Target::Layer(ed.model.engine, ed.model.pad[ed.model.engine], ed.model.layer[ed.model.engine]));
+    assert_eq!(fx.iter().map(|f| f.0).collect::<Vec<_>>(), [2], "the effect went into slot 2");
+    assert_eq!(adds(&ed).len(), 5);
 }
 
 #[test]
@@ -2562,6 +2767,40 @@ fn convert_timing_through_messages() {
         }
     }
     assert!(want.tracks.iter().any(|t| t.steps.iter().any(|s| s.on)));
+}
+
+/// The pattern grid as the original draws it: every 4th track's top line in
+/// full `colGridBar`, the others at α0.35, and the play column on the
+/// first step while stopped.
+#[test]
+fn pattern_grid_groups_tracks_and_shows_the_play_column() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.sync();
+    let grid = path_of_overload(&ed.app.root, "PatternGrid").expect("pattern grid");
+    let r = ed.app.abs_rect(&grid);
+    let lay = ed.pattern.as_ref().unwrap().layout(&ed.app, &ed.model).expect("layout");
+    let e = ed.model.engine;
+    let (first, count) = ed.model.visible_pads();
+    assert!(count >= 8);
+    let shot = |ed: &mut Editor| {
+        ed.app.dirty = true;
+        ed.render_frame(1.0).clone()
+    };
+    let cell = |track: usize, step: usize| ((r.x as f32 + lay.step_x(step) + lay.step_w / 2.0) as u32, (r.y as f32 + lay.row_y(lay.row_of(track)) + lay.row_h / 2.0) as u32);
+    let top = |track: usize| ((r.x as f32 + lay.step_x(1) + lay.step_w / 2.0) as u32, (r.y as f32 + lay.row_y(lay.row_of(track)).round() - 1.0) as u32);
+    let px = shot(&mut ed);
+    let at = |(x, y): (u32, u32)| px.pixel(x, y).unwrap();
+    // Tracks 4 and 8 (the 4th and 8th) close a group of four.
+    assert_eq!(at(top(first + 3)), at(top(first + 7)));
+    assert_ne!(at(top(first + 3)), at(top(first + 2)), "group line in full colour");
+    assert_eq!(at(top(first + 2)), at(top(first + 1)));
+    // Stopped: the play column sits on step 1.
+    assert_ne!(at(cell(first + 5, 0)), at(cell(first + 5, 1)), "play column on the first step");
+    ed.model.playing = true;
+    ed.model.steps[e] = Some(1);
+    let px = shot(&mut ed);
+    let at = |(x, y): (u32, u32)| px.pixel(x, y).unwrap();
+    assert_ne!(at(cell(first + 5, 1)), at(cell(first + 5, 0)), "play column follows the step");
 }
 
 #[test]
@@ -4038,6 +4277,7 @@ fn hold_tooltips_explain_the_hold() {
 #[test]
 fn tooltips_follow_the_pointer() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
+    filter_on(&mut ed);
     let hover = |ed: &mut Editor, name: &str| -> Option<String> {
         let path = ed.app.root.path_of(name).unwrap();
         let (x, y) = ed.app.origin(&path);
@@ -4089,7 +4329,7 @@ fn transmod_slider_strip_tooltip_says_transmod() {
 #[test]
 fn transmod_knob_ring_tooltip_says_transmod() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
-    ed.sync();
+    filter_on(&mut ed);
     let Some(path) = ed.app.root.path_of("Cutoff") else { return };
     let (x, y) = ed.app.origin(&path);
     let r = ed.app.ctrl(&path).unwrap().rect;
@@ -4449,11 +4689,12 @@ fn selection_drags_move_and_alt_copies() {
         mouse(&mut ed, MouseKind::Up, 0, s);
     }
     assert_eq!(on(&ed), vec![(0, 0), (0, 2)]);
-    // Shift-drag a band over both.
+    // Shift-drag a band over both (from a step that is off: Shift on a
+    // step that is on drags it).
     ed.app.mods.shift = true;
-    mouse(&mut ed, MouseKind::Down, 0, 0);
-    mouse(&mut ed, MouseKind::Drag, 0, 3);
-    mouse(&mut ed, MouseKind::Up, 0, 3);
+    mouse(&mut ed, MouseKind::Down, 0, 3);
+    mouse(&mut ed, MouseKind::Drag, 0, 0);
+    mouse(&mut ed, MouseKind::Up, 0, 0);
     ed.app.mods.shift = false;
     // Drag the selection one track down and one step right: it moves.
     mouse(&mut ed, MouseKind::Down, 0, 2);

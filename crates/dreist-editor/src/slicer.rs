@@ -339,6 +339,13 @@ impl Slicer {
         (self.analysis.start, self.analysis.end)
     }
 
+    /// A slice is drawn (and can be picked) only between the Start and End
+    /// markers, ends included ([re:b13346]).
+    fn in_region(&self, sl: &SlicePoint) -> bool {
+        let (r0, r1) = self.region();
+        !sl.deleted && sl.start >= r0 && sl.start <= r1
+    }
+
     /// The shown part of the file (first frame, end frame).
     #[cfg(test)]
     pub fn view(&self) -> (u32, u32) {
@@ -504,8 +511,8 @@ impl Slicer {
                 c.enabled = true;
                 c.text = format!("{bpm:.2}");
             }
-            "BarsBox" if !editing => c.text = format!("{bars}"),
-            "BeatsBox" if !editing => c.text = format!("{beats}"),
+            "BarsBox" if !editing => c.text = format!("{bars:.2}"),
+            "BeatsBox" if !editing => c.text = format!("{beats:.2}"),
             _ => {}
         });
     }
@@ -618,7 +625,14 @@ impl Slicer {
 
     /// Slice whose marker is within 4 px of x.
     fn marker_at(&self, x: f32, w: f32) -> Option<usize> {
-        self.slices.iter().enumerate().filter(|(_, s)| !s.deleted).map(|(i, s)| (i, (self.x_of(s.start, w) - x).abs())).filter(|(_, d)| *d <= 4.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+        self.slices
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| self.in_region(s))
+            .map(|(i, s)| (i, (self.x_of(s.start, w) - x).abs()))
+            .filter(|(_, d)| *d <= 4.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
     }
 
     /// Handle `ev`; a change becomes an undo step, and with Auto load the
@@ -1283,7 +1297,7 @@ impl Slicer {
                 };
                 let mut on_top = Vec::new();
                 for (i, sl) in self.slices.iter().enumerate() {
-                    if sl.deleted || sl.start < v0 || sl.start >= v1 {
+                    if !self.in_region(sl) || sl.start < v0 || sl.start >= v1 {
                         continue;
                     }
                     let x = self.x_of(sl.start, w).floor() + 0.5;
@@ -1470,6 +1484,20 @@ mod tests {
             region_drag: None,
             drag_slice: None,
         }
+    }
+
+    #[test]
+    fn slices_show_only_between_start_and_end() {
+        let mut s = blank();
+        s.slices = [0u32, 11025, 22050, 33075].iter().map(|&f| SlicePoint::manual(f, false)).collect();
+        s.analysis.start = 11025;
+        s.analysis.end = 22050;
+        let w = 441.0;
+        let shown: Vec<bool> = s.slices.iter().map(|sl| s.in_region(sl)).collect();
+        assert_eq!(shown, [false, true, true, false], "the markers' own frames are inside");
+        assert_eq!(s.marker_at(s.x_of(22050, w), w), Some(2));
+        assert_eq!(s.marker_at(s.x_of(33075, w), w), None, "a slice past End is not picked");
+        assert_eq!(s.marker_at(s.x_of(0, w), w), None, "nor one before Start");
     }
 
     #[test]

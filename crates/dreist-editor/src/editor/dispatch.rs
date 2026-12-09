@@ -354,11 +354,12 @@ impl Editor {
             p.sync(&mut self.app, &self.model);
         }
         self.inspector.sync(&mut self.app, &self.model);
-        self.inspector.learn_buttons(&mut self.app, self.learn.active);
+        self.inspector.learn_buttons(&mut self.app, &self.model, self.learn.active);
         for m in &mut self.mixers {
             m.sync(&mut self.app, &self.model);
         }
         if let Some(sc) = &mut self.scenes {
+            sc.key_mode = self.modals.options.int("MIDINumbering", 1).clamp(0, 2) as u8;
             sc.sync(&mut self.app, &self.model);
         }
         if let Some(mm) = &mut self.midimap {

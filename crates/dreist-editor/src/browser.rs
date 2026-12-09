@@ -82,6 +82,15 @@ impl Entry {
         Entry::with_meta(path, dir, meta)
     }
 
+    /// The name the list shows: a file without its extension, a folder
+    /// (`.samples` ones too) in full, as the original lists them.
+    fn shown(&self) -> &str {
+        match (self.dir, self.name.rfind('.')) {
+            (false, Some(i)) if i > 0 => &self.name[..i],
+            _ => &self.name,
+        }
+    }
+
     fn with_meta(path: PathBuf, dir: bool, meta: Option<std::fs::Metadata>) -> Entry {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let size = if dir { None } else { meta.map(|m| m.len()) };
@@ -887,17 +896,24 @@ fn sources(favourites: &[PathBuf], searches: &[String], shortlists: &[(String, V
     v
 }
 
+/// Search results as the file list shows them: it keeps only the items
+/// it can open ([re:0d7c4e]: folders and the files the folder listing
+/// shows), so a match of another type (a `.gsa`) is left out.
+fn search_results(locs: &[(PathBuf, bool)], opts: &[crate::search::SearchOption], match_all: bool) -> Vec<Entry> {
+    let mut v: Vec<Entry> = crate::search::scan(locs, opts, match_all).into_iter().filter(|(p, dir)| *dir || p.extension().is_some_and(listed)).map(|(p, dir)| Entry::scanned(p, dir)).collect();
+    v.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    v
+}
+
 fn list(dir: &Path) -> Vec<Entry> {
     let mut v: Vec<Entry> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
                 .map(|e| e.path())
                 .filter(|p| !hidden(p))
-                .filter(|p| {
-                    // `.samples` folders belong to presets/kits.
-                    let samples = p.extension().is_some_and(|e| e == "samples");
-                    (p.is_dir() && !samples) || p.extension().is_some_and(listed)
-                })
+                // Folders (a project's `.samples` folder too, as the
+                // original lists it) and the files the browser opens.
+                .filter(|p| p.is_dir() || p.extension().is_some_and(listed))
                 .map(Entry::new)
                 .collect()
         })
@@ -1789,9 +1805,7 @@ impl Browser {
         if self.pane.favourites {
             locs.extend(self.favourites.iter().filter(|f| f.is_dir()).map(|f| (f.clone(), deep)));
         }
-        let mut v: Vec<Entry> = crate::search::scan(&locs, opts, match_all).into_iter().map(|(p, dir)| Entry::scanned(p, dir)).collect();
-        v.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-        v
+        search_results(&locs, opts, match_all)
     }
 
     /// Advanced search pane "Search".
@@ -1864,6 +1878,12 @@ impl Browser {
     #[cfg(test)]
     pub fn entry_paths(&self) -> Vec<PathBuf> {
         self.entries.iter().map(|e| e.path.clone()).collect()
+    }
+
+    /// The names the list shows, in order.
+    #[cfg(test)]
+    pub fn shown_names(&self) -> Vec<String> {
+        self.entries.iter().map(|e| e.shown().to_string()).collect()
     }
 
     /// Selected rows ([re:bfc142]).
@@ -2419,11 +2439,15 @@ impl Browser {
                     if let Some((_, pr)) = self.loading.as_ref().filter(|(lp, pr)| *lp == en.path && *pr > 0.0 && *pr <= 1.0) {
                         p.fill_rect(RectF::new(2.0, y + 2.0, (w - 4.0) * pr, FILE_ROW - 2.0), busy.with_alpha(0.6));
                     }
+                    // Every row has its kind's icon, as in the original.
+                    let icon = RectF::new(4.0 - off, y + 2.0, 14.0, 14.0);
                     if en.dir {
-                        folder_icon(p, RectF::new(4.0 - off, y + 2.0, 14.0, 14.0), text, paper);
+                        folder_icon(p, icon, text, paper);
+                    } else {
+                        file_icon(p, icon, view_kind(en) == Some(0), text, paper);
                     }
                     let name_w = cols[0].2;
-                    p.text(RectF::new(NAME_X - off, y, name_w - NAME_X - 4.0, FILE_ROW), &en.name, text, &font, HAlign::Left, VAlign::Center);
+                    p.text(RectF::new(NAME_X - off, y, name_w - NAME_X - 4.0, FILE_ROW), en.shown(), text, &font, HAlign::Left, VAlign::Center);
                     for &(k, cx, cw) in &cols[1..] {
                         let cx = cx - off;
                         let t = if k == 1 {
@@ -2551,7 +2575,7 @@ impl Browser {
     /// Measure the listing's widest name once (the sideways extent).
     fn measure_names(&self, p: &mut Painter, font: &dreist_gui::style::FontSpec) {
         if self.name_w.get().is_none() {
-            let w = self.entries.iter().map(|e| p.fonts.measure(font, &e.name).0).fold(0.0, f32::max);
+            let w = self.entries.iter().map(|e| p.fonts.measure(font, e.shown()).0).fold(0.0, f32::max);
             self.name_w.set(Some(w));
         }
     }
@@ -2625,6 +2649,27 @@ fn folder_icon(p: &mut Painter, r: RectF, ink: Colour, paper: Colour) {
     p.line(x, top + 2.0, x + w * 0.45, top + 2.0, ink, 1.0);
 }
 
+/// Outline page with a folded corner (a file); audio files carry a
+/// small waveform.
+fn file_icon(p: &mut Painter, r: RectF, audio: bool, ink: Colour, paper: Colour) {
+    let (x, y, w, h) = (r.x.round() + 0.5, r.y.round() + 0.5, r.w.round() - 1.0, r.h.round() - 1.0);
+    let (l, rr, fold) = (x + w * 0.15, x + w * 0.85, w * 0.3);
+    let pts = [(l, y), (rr - fold, y), (rr, y + fold), (rr, y + h), (l, y + h), (l, y)];
+    p.fill_polygon(&pts, paper);
+    p.polyline(&pts, ink, 1.0);
+    p.polyline(&[(rr - fold, y), (rr - fold, y + fold), (rr, y + fold)], ink, 1.0);
+    if audio {
+        let mid = y + h * 0.62;
+        let k = (rr - l) / 6.0;
+        let wave: Vec<(f32, f32)> = [0.0, 0.25, -0.3, 0.2, -0.15, 0.1, 0.0].iter().enumerate().map(|(i, a)| (l + k * i as f32 * 0.82 + 1.0, mid - a * h)).collect();
+        p.polyline(&wave, ink, 1.0);
+    } else {
+        for f in [0.5, 0.65, 0.8] {
+            p.line(l + 2.0, y + h * f, rr - 2.0, y + h * f, ink, 1.0);
+        }
+    }
+}
+
 /// Outline house (the home folder).
 fn house_icon(p: &mut Painter, r: RectF, ink: Colour, paper: Colour) {
     let (x, y, w, h) = (r.x.round() + 0.5, r.y.round() + 0.5, r.w.round() - 1.0, r.h.round() - 1.0);
@@ -2658,6 +2703,20 @@ fn disk_icon(p: &mut Painter, r: RectF, ink: Colour, paper: Colour) {
 #[cfg(test)]
 mod search_tests {
     use super::*;
+
+    #[test]
+    fn search_lists_only_what_the_file_list_opens() {
+        let d = std::env::temp_dir().join(format!("dreist-search-types-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Omid folder")).unwrap();
+        for f in ["02 Omid.wav", "02 Omid.gsa", "Omid notes.txt", "Omid.geist"] {
+            std::fs::write(d.join(f), b"").unwrap();
+        }
+        let v = search_results(&[(d.clone(), false)], &[crate::search::SearchOption::name_contains("omid")], false);
+        let names: Vec<String> = v.iter().map(|e| e.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(names, ["Omid folder", "02 Omid.wav", "Omid.geist"]);
+    }
 
     #[test]
     fn compressed_audio_is_listed_as_audio() {
@@ -2750,5 +2809,26 @@ mod search_tests {
         m.engine_mut(e).child_mut_or_insert("StepPattern", "StepPattern3").attrs.retain(|(k, _)| k != "LockState");
         toggle_lock_all(&mut m, "StepPattern", 24);
         assert!(all_locked(&m, "StepPattern", 24));
+    }
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+
+    /// As the original: files without their extension, folders (a
+    /// project's `.samples` folder too) in full, and no `.gsa` slice data.
+    #[test]
+    fn listing_matches_the_original() {
+        let dir = std::env::temp_dir().join(format!("dreist-browser-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Hollow.samples")).unwrap();
+        for f in ["Hollow.geist", "Omid.wav", "Omid.gsa"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let v = list(&dir);
+        let shown: Vec<&str> = v.iter().map(|e| e.shown()).collect();
+        assert_eq!(shown, ["Hollow.samples", "Hollow", "Omid"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

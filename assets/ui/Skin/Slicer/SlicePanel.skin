@@ -8,7 +8,7 @@
                 <CtrlButton rect="42, 0, 20, 20" displayName="Lock tool: click in a slice to lock its point" style="ExExLargeIconRadioButtonCenter" text="" />
                 <CtrlButton rect="63, 0, 20, 20" displayName="Drag tool: drag a slice onto a pad (Alt adds a layer)" style="ExExLargeIconRadioButtonRight" text="" />
             </CtrlButtonGroup>
-            <CtrlButton name="AutoDetect" rect="118, 8, 20, 20" displayName="Auto" style="DefaultCheckboxButtonStyle" />
+            <CtrlButton name="AutoDetect" rect="118, 8, 20, 20" displayName="Auto" renderer="CheckBoxButtonRenderer" style="DefaultCheckboxButtonStyle" />
             <CtrlTextBox name="BPMBox" rect="142, 8, 50, 20" displayName="BPM" id="100014" style="DefaultEditBoxStyle" />
             <CtrlTextBox name="BarsBox" rect="195, 8, 50, 20" displayName="Bars" id="100015" style="DefaultEditBoxStyle" />
             <CtrlTextBox name="BeatsBox" rect="248, 8, 50, 20" displayName="Beats" id="100016" style="DefaultEditBoxStyle" />

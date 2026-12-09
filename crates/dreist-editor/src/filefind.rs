@@ -460,7 +460,7 @@ impl FileFind {
             let (e, pad, l) = m.layers.first().copied().unwrap_or_default();
             let cells = [name, format!("{}", e + 1), format!("{}", pad + 1), format!("{}", l + 1)];
             for ((_, x, cw), t) in cols.iter().zip(cells.iter()) {
-                let shown = p.fonts.shorten(&font, t, cw - 8.0, dreist_gui::style::Shorten::End);
+                let shown = p.fonts.shorten(&font, t, cw - 8.0, dreist_gui::style::Shorten::Ellipsis);
                 p.text(RectF::new(x + 4.0, y, cw - 8.0, ROW), &shown, text, &font, HAlign::Left, VAlign::Center);
             }
         }

@@ -215,6 +215,73 @@ fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     (dir, files)
 }
 
+/// The original's disabled states: the filter knobs and menus while the
+/// filter is off (a click opens no menu), the loop knobs outside the
+/// Looping mode, and an empty layer's strip in the Layer Mixer.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn disabled_controls_follow_the_layer() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.frame();
+    let path = |d: &mut Driver<Hosted>, n: &str| d.s.ed.app.root.path_of(n).unwrap();
+    let enabled = |d: &mut Driver<Hosted>, n: &str| {
+        let p = d.s.ed.app.root.path_of(n).unwrap();
+        d.app().ctrl(&p).unwrap().enabled
+    };
+    for n in ["Cutoff", "Resonance", "FilterDrive", "FilterAlgorithm", "FilterType", "XFadeLoopTime", "SampleLoopStartPoint", "LoopInRelease"] {
+        assert!(!enabled(&mut d, n), "{n} is live on a new layer");
+    }
+    assert!(enabled(&mut d, "VoiceGain"));
+    let alg = path(&mut d, "FilterAlgorithm");
+    assert!(d.app().shown(&alg));
+    d.step("click the Algorithm menu with the filter off");
+    d.click(&alg);
+    assert!(d.s.ed.app.menu.is_none(), "a disabled menu opened");
+    let (e, pad, l) = (d.s.ed.model.engine, d.s.ed.model.pad[0], d.s.ed.model.layer[0]);
+    {
+        let layer = d.s.ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}"));
+        layer.set("FilterActive", 1.0);
+        layer.set("PlaybackMode", "Looping");
+    }
+    d.s.ed.sync();
+    d.frame();
+    for n in ["Cutoff", "FilterAlgorithm", "FilterType", "XFadeLoopTime", "AltLoopMode"] {
+        assert!(enabled(&mut d, n), "{n} stays off");
+    }
+    d.step("click the Algorithm menu with the filter on");
+    d.click(&alg);
+    assert!(d.s.ed.app.menu.is_some(), "the Algorithm menu opens");
+    d.s.ed.app.menu = None;
+    // Layer Mixer: layer 0 holds a sample, layer 1 is empty.
+    let (dir, files) = samples("disabled");
+    d.s.ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", "Layer0").set("AudioFileName", files[0].to_string_lossy());
+    d.s.ed.model.editor_tab = 3;
+    d.s.ed.sync();
+    d.frame();
+    let mut knobs = Vec::new();
+    fn named(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        if c.name == "PanKnob" && c.visible {
+            out.push(path.clone());
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            path.push(i);
+            named(k, path, out);
+            path.pop();
+        }
+    }
+    named(&d.app().root, &mut Vec::new(), &mut knobs);
+    let knobs: Vec<Vec<usize>> = knobs.into_iter().filter(|p| d.app().shown(p)).collect();
+    assert!(d.app().ctrl(&knobs[0]).unwrap().enabled, "a loaded layer's pan is live");
+    let empty = knobs[1].clone();
+    assert!(!d.app().ctrl(&empty).unwrap().enabled, "an empty layer's pan is disabled");
+    let (x, y) = d.centre(&empty);
+    d.step("drag an empty layer's pan knob");
+    d.drag((x, y), (x, y - 40.0), 6);
+    assert!((d.app().ctrl(&empty).unwrap().value - 0.5).abs() < 1e-3, "the disabled knob turned");
+    let _ = std::fs::remove_dir_all(dir);
+    d.assert_clean();
+}
+
 /// Dreist #186: dragging a Layer Mixer pan knob turns the knob (each
 /// frame checked), and the knob shows the layer's stored pan.
 #[test]
@@ -222,6 +289,10 @@ fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 fn layer_mixer_pan_knob_follows_the_drag() {
     let Some(mut d) = driver(1.0) else { return };
     d.step("Layer Mixer tab");
+    // An empty layer's strip is disabled: layer 0 holds a sample.
+    let (dir, files) = samples("pan");
+    let (e, pad) = (d.s.ed.model.engine, d.s.ed.model.pad[d.s.ed.model.engine]);
+    d.s.ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", "Layer0").set("AudioFileName", files[0].to_string_lossy());
     d.s.ed.model.editor_tab = 3;
     d.s.ed.sync();
     d.frame();
@@ -246,6 +317,7 @@ fn layer_mixer_pan_knob_follows_the_drag() {
     let (e, pad) = (d.s.ed.model.engine, d.s.ed.model.pad[d.s.ed.model.engine]);
     let stored = d.s.ed.model.layer_node(e, pad, 0).and_then(|n| n.f32("LayerPan")).unwrap_or(0.5);
     assert!((stored - v).abs() < 1e-3, "the knob shows the stored pan: {v} vs {stored}");
+    let _ = std::fs::remove_dir_all(dir);
     d.assert_clean();
 }
 
@@ -318,6 +390,72 @@ fn selected_step_drags_reach_the_whole_range() {
             assert!((v - want).abs() < 1e-4, "step {s}: dragging {dy} px gives {v} (want {want})");
         }
     }
+    d.assert_clean();
+}
+
+/// A selection move shows live while dragging, as in the original
+/// ([re:9a41d7]): the steps travel with the pointer, back to where they
+/// were when it returns, and the whole drag is one undo step. Shift on a
+/// step that is on selects it and drags it.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn selection_moves_show_while_dragging() {
+    use dreist_gui::app::MouseButton;
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = d.app().root.path_of("PatternGrid").expect("pattern grid");
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).unwrap();
+    let r = d.app().abs_rect(&grid);
+    let row = lay.tracks - 1;
+    let t = lay.track(row);
+    let at = |s: usize| (r.x as f32 + lay.step_x(lay.first_step + s) + 3.0, r.y as f32 + lay.row_y(row) + lay.row_h / 2.0);
+    let e = d.s.ed.model.engine;
+    let cur = d.s.ed.model.current_pattern(e);
+    let on = |d: &mut Driver<Hosted>| -> Vec<usize> {
+        let pat = d.s.ed.model.pattern(e, cur);
+        (0..8).filter(|&s| pat.tracks[t].steps[lay.first_step + s].on).collect()
+    };
+    for s in [1, 3] {
+        d.step(format!("set step {s}"));
+        let (x, y) = at(s);
+        d.click_at(x, y, MouseButton::Left);
+    }
+    d.step("select both with a Shift band");
+    d.app().mods.shift = true;
+    d.drag(at(0), at(4), 6);
+    d.app().mods.shift = false;
+    let undo = d.s.ed.history.labels(false).len();
+    d.step("press on the selection and drag it");
+    let (x, y) = at(1);
+    d.move_to(x, y);
+    d.press(MouseButton::Left);
+    for (s, want) in [(2, [2, 4]), (4, [4, 6]), (1, [1, 3]), (3, [3, 5])] {
+        let (x, y) = at(s);
+        d.move_to(x, y);
+        assert_eq!(on(&mut d), want, "pointer on step {s}, button held");
+    }
+    d.release(MouseButton::Left);
+    assert_eq!(on(&mut d), [3, 5]);
+    let sel: Vec<_> = d.s.ed.pattern.as_ref().unwrap().selection.iter().copied().collect();
+    assert_eq!(sel, [(t, lay.first_step + 3), (t, lay.first_step + 5)]);
+    assert_eq!(d.s.ed.history.labels(false).len(), undo + 1, "one undo step for the drag");
+    d.step("click an empty step: the selection clears");
+    let (x, y) = at(0);
+    d.click_at(x, y, MouseButton::Left);
+    assert!(d.s.ed.pattern.as_ref().unwrap().selection.is_empty());
+    assert_eq!(on(&mut d), [3, 5]);
+    d.step("Shift-drag one step that is not selected");
+    let (x, y) = at(5);
+    d.move_to(x, y);
+    d.app().mods.shift = true;
+    d.press(MouseButton::Left);
+    let sel: Vec<_> = d.s.ed.pattern.as_ref().unwrap().selection.iter().copied().collect();
+    assert_eq!(sel, [(t, lay.first_step + 5)], "Shift on a step selects it alone");
+    let (x, y) = at(7);
+    d.move_to(x, y);
+    assert_eq!(on(&mut d), [3, 7], "it moves with the pointer");
+    d.release(MouseButton::Left);
+    d.app().mods.shift = false;
+    assert_eq!(on(&mut d), [3, 7]);
     d.assert_clean();
 }
 
@@ -671,6 +809,33 @@ fn renames_undo_with_a_named_popup() {
 /// Window size (`None`: the editor's own), display scale, UI scale.
 type Config = (Option<(i32, i32)>, f32, i32);
 
+/// The scene matrix runs bottom-up: a click on the bottom-left cell selects
+/// the bank's first scene (C-2), one on the top-left cell the first scene of
+/// the top row, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn scene_matrix_runs_bottom_up() {
+    use dreist_gui::app::MouseButton;
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        let Some(m) = open_tab_with(&mut d, "EditorScene").and_then(|p| d.app().root.path_of("ScenesPanel").filter(|m| p.starts_with(m))) else { return };
+        let r = d.app().abs_rect(&m);
+        let (cols, rows) = {
+            let c = d.app().ctrl(&m).unwrap();
+            (c.attr_i32("intNumberOfCols", 4), c.attr_i32("intNumberOfRows", 4))
+        };
+        let (cw, ch) = (r.w as f32 / cols as f32, r.h as f32 / rows as f32);
+        for (row_from_top, scene) in [(rows - 1, 0usize), (0, ((rows - 1) * cols) as usize)] {
+            d.step(format!("click the left cell of row {row_from_top} from the top"));
+            d.click_at(r.x as f32 + cw * 0.5, r.y as f32 + ch * (row_from_top as f32 + 0.15), MouseButton::Left);
+            d.frame();
+            let sel = d.app().ctrl(&m).unwrap().children.iter().find(|c| c.style == "SceneSelectedStyle").and_then(|c| c.attr("scene")).and_then(|v| v.parse::<usize>().ok());
+            assert_eq!(sel, Some(scene), "row {row_from_top} from the top holds scene {scene}");
+        }
+        d.assert_clean();
+    }
+}
+
 /// Dreist #187: a stereo file in the slice view (two lanes) zoomed in
 /// and out and played through, each frame checked.
 #[test]
@@ -802,6 +967,50 @@ fn run_configs(name: &str, configs: &[Config]) {
     }
 }
 
+/// The global mixer's engine and aux strips read "Master" when unrouted and
+/// their output menus start at Master; a pick routes the strip, each frame
+/// checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn global_mixer_outputs_read_master() {
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        d.step("open the global mixer");
+        d.s.ed.model.editor_tab = 5;
+        d.s.ed.sync();
+        d.frame();
+        fn shown(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if !c.visible {
+                return;
+            }
+            if c.name == "OutputCombo" {
+                out.push(path.clone());
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                shown(k, path, out);
+                path.pop();
+            }
+        }
+        let mut combos = Vec::new();
+        shown(&d.app().root, &mut Vec::new(), &mut combos);
+        assert!(!combos.is_empty(), "output menus shown");
+        for c in &combos {
+            assert_eq!(d.app().ctrl(c).unwrap().text, "Master");
+        }
+        d.step("open the first engine's output menu");
+        d.click(&combos[0]);
+        assert_eq!(d.app().menu.as_ref().and_then(|m| m.items.first().cloned()).as_deref(), Some("Master"));
+        d.step("pick S 1");
+        d.s.ed.handle(&UiEvent::MenuSelected { anchor: combos[0].clone(), name: "OutputCombo".into(), index: 1 });
+        d.app().menu = None;
+        d.s.ed.sync();
+        d.frame();
+        assert_eq!(d.app().ctrl(&combos[0]).unwrap().text, "S 1");
+        d.assert_clean();
+    }
+}
+
 /// Dreist #173: with Slice and Preview on, browser presses open the slicer
 /// and play the file; further presses switch the open slicer to them.
 #[test]
@@ -840,6 +1049,54 @@ fn slicer_follows_browser_presses() {
     d.settle(30);
     d.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The song page: headers show the engine names and follow a rename,
+/// sectioned parts (bottom strip and grip) and narrow ones repaint cleanly
+/// while selected and moved, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn song_headers_and_part_strips() {
+    use dreist_gui::app::MouseButton;
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        {
+            let m = &mut d.s.ed.model;
+            m.engine_mut(2).set("Name", "Vocals");
+            if !m.doc.children.iter().any(|c| c.class == "SongSequencer") {
+                m.doc.children.push(dreist_formats::Node::new("SongSequencer", Some("SongSequencer")));
+            }
+            let mut song = m.doc.children.iter().find(|c| c.class == "SongSequencer").map(dreist_engine::song::Song::from_node).unwrap();
+            song.add_part(2, dreist_engine::song::SongPart { start: 4.0, length: 16.0, pattern: 0, phase: 2.0, mute: false });
+            song.add_part(3, dreist_engine::song::SongPart { start: 0.0, length: 0.5, pattern: 0, phase: 0.0, mute: false });
+            if let Some(seq) = m.doc.children.iter_mut().find(|c| c.class == "SongSequencer") {
+                song.write_tracks(seq);
+                seq.set("SongActive", "true");
+            }
+        }
+        let Some(body) = open_tab_with(&mut d, "SongBody") else { return };
+        d.s.ed.sync();
+        d.frame();
+        let label = |d: &mut Driver<Hosted>, t: usize| {
+            let hp = d.app().root.find("TrackHeaderPanel").expect("song headers");
+            hp.children.get(t).and_then(|h| h.find("TrackNumberLabel")).map(|l| l.text.clone()).unwrap_or_default()
+        };
+        assert_eq!(label(&mut d, 2), "Vocals");
+        assert_eq!(label(&mut d, 0), "Engine 1");
+        d.step("rename engine 1");
+        d.s.ed.model.engine_mut(0).set("Name", "Rev");
+        d.s.ed.sync();
+        d.frame();
+        assert_eq!(label(&mut d, 0), "Rev");
+        let r = d.app().abs_rect(&body);
+        let rh = ((r.h as f32 - 20.0) / 8.0).floor();
+        let y = r.y as f32 + 20.0 + 2.5 * rh;
+        d.step("select the sectioned part");
+        d.click_at(r.x as f32 + 10.0 * 16.0, y, MouseButton::Left);
+        d.step("select the narrow part");
+        d.click_at(r.x as f32 + 4.0, y + rh, MouseButton::Left);
+        d.assert_clean();
+    }
 }
 
 /// Dreist #173: an extraction, then another file pressed in the browser
@@ -898,6 +1155,36 @@ fn slicer_cancel_after_switching_files_undoes_extractions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The pattern grid shows the play column on step 1 while stopped and on
+/// the playing step while playing, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn pattern_play_column_shows_when_stopped() {
+    let Some(mut d) = driver(1.0) else { return };
+    let grid = find(&mut d, "PatternGrid").expect("pattern grid");
+    d.frame();
+    let lay = d.s.ed.pattern.as_ref().unwrap().layout(&d.s.ed.app, &d.s.ed.model).expect("layout");
+    let r = d.app().abs_rect(&grid);
+    let (first, _) = d.s.ed.model.visible_pads();
+    let at = |d: &mut Driver<Hosted>, step: usize| {
+        let (x, y) = (r.x as f32 + lay.step_x(step) + lay.step_w / 2.0, r.y as f32 + lay.row_y(lay.row_of(first + 5)) + lay.row_h / 2.0);
+        d.s.ed.app.dirty = true;
+        d.s.ed.render_frame(1.0).pixel(x as u32, y as u32).unwrap()
+    };
+    assert_ne!(at(&mut d, 0), at(&mut d, 1), "stopped: column on step 1");
+    d.step("play a step");
+    d.s.playing = true;
+    d.frame();
+    assert_ne!(at(&mut d, 1), at(&mut d, 0), "playing: column on step 2");
+    assert_eq!(at(&mut d, 0), at(&mut d, 2), "the stopped column has gone");
+    d.step("stop");
+    d.s.playing = false;
+    d.s.ed.set_playback(false, [None; 8], None);
+    d.frame();
+    assert_ne!(at(&mut d, 0), at(&mut d, 1), "stopped again: column back on step 1");
+    d.assert_clean();
+}
+
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn everyday_work_at_the_default_size() {
@@ -914,6 +1201,36 @@ fn everyday_work_small_and_large() {
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn everyday_work_at_fractional_ui_scales() {
     run_configs("ui-scales", &[(None, 1.0, 125), (Some((1300, 800)), 2.0, 150), (None, 1.0, 75)]);
+}
+
+/// Mapping tab: a master gain binding shows its Min/Max as integer
+/// steppers (−100 and 6 dB), and dragging Max down changes it, each frame
+/// checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn mapping_min_max_are_integer_steppers() {
+    let Some(mut d) = driver(1.0) else { return };
+    let proto = dreist_engine::binding::Message::new(0xa5, &[], &[0.0]);
+    crate::midimap::add_binding(&mut d.s.ed.model.doc, true, 0, 7, &proto, 0, "Global", "Master Level", "Continuous");
+    let table = open_tab_with(&mut d, "MIDIMapTable").expect("mapping table");
+    let row = crate::midimap::rows(&d.s.ed.model.doc)[0].clone();
+    assert_eq!((crate::midimap::binding_text(&row, row.min).as_str(), crate::midimap::binding_text(&row, row.max).as_str()), ("-100", "6"));
+    let r = d.app().abs_rect(&table);
+    // Max: the 6th column, after Clear 40, Locale 170, Path, Name 170, Min 90.
+    let max_x = {
+        let mut x = r.x as f32;
+        let w = d.s.ed.midimap.as_ref().map(|m| m.column_widths()).unwrap_or_default();
+        for cw in w.iter().take(5) {
+            x += cw;
+        }
+        x + 20.0
+    };
+    let y = r.y as f32 + 30.0;
+    d.step("drag Max down");
+    d.drag((max_x, y), (max_x, y + 40.0), 4);
+    let row = crate::midimap::rows(&d.s.ed.model.doc)[0].clone();
+    assert!(row.max < 1.0, "Max moved: {}", row.max);
+    d.assert_clean();
 }
 
 /// The slicer's play position (#165): a browser preview of the slicer's
@@ -963,6 +1280,52 @@ fn slicer_play_position_repaints() {
     }
 }
 
+/// Layer Mixer effects: an empty chain shows six Add slots as in the
+/// original; adding an effect from the fourth puts it in slot 3, each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn effect_chain_shows_six_slots() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.s.ed.model.editor_tab = 3;
+    d.s.ed.sync();
+    d.frame();
+    let mg = d.s.ed.app.root.path_of("ModeGroup").expect("mode group");
+    let last = d.app().ctrl(&mg).unwrap().children.len() - 1;
+    d.step("Effects mode");
+    d.click(&[mg, vec![last]].concat());
+    let adds = |d: &mut Driver<Hosted>| {
+        let mut v = Vec::new();
+        fn rec(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if c.attr("emptySlot").is_some() {
+                if let Some(i) = c.children.iter().position(|k| k.name == "AddButton") {
+                    out.push([path.clone(), vec![i]].concat());
+                }
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                rec(k, path, out);
+                path.pop();
+            }
+        }
+        rec(&d.app().root, &mut Vec::new(), &mut v);
+        v.retain(|p| d.app().shown(p));
+        v
+    };
+    let a = adds(&mut d);
+    assert_eq!(a.len(), 6, "six slots");
+    d.step("Add in the fourth slot");
+    d.click(&a[3]);
+    pick_menu(&mut d, "Distortion ▸");
+    pick_menu(&mut d, "");
+    let e = d.s.ed.model.engine;
+    let t = crate::fxchain::Target::Layer(e, d.s.ed.model.pad[e], d.s.ed.model.layer[e]);
+    assert_eq!(crate::fxchain::effects(&d.s.ed.model, t).iter().map(|f| f.0).collect::<Vec<_>>(), [3]);
+    d.frame();
+    assert_eq!(adds(&mut d).len(), 5);
+    d.assert_clean();
+}
+
 /// Any part of the window repainted alone gives the pixels a whole frame
 /// gives, at whole and fractional scales.
 #[test]
@@ -979,6 +1342,37 @@ fn repainted_areas_match_whole_frames() {
         }
         d.assert_clean();
     }
+}
+
+/// The browser lists files without their extension and project sample
+/// folders (`.samples`) as folders, as the original does; each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_lists_names_as_the_original() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("listing");
+    std::fs::create_dir_all(dir.join("Kit.samples")).unwrap();
+    std::fs::write(dir.join("Kit.geist"), b"").unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let shown = d.s.ed.browser.as_ref().expect("browser").shown_names();
+    assert_eq!(shown.first().map(String::as_str), Some("Kit.samples"), "the sample folder is listed first: {shown:?}");
+    assert!(shown.iter().any(|n| n == "Kit"), "the project without .geist: {shown:?}");
+    assert!(shown.iter().all(|n| !n.ends_with(".wav") && !n.ends_with(".geist")), "no extensions: {shown:?}");
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    for row in 0..3 {
+        d.step(format!("click browser row {row}"));
+        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
+    }
+    d.assert_clean();
+    let _ = files;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Dreist #196: Tools › Show hints turned off from the menu (each frame
@@ -1017,6 +1411,32 @@ fn hints_can_be_turned_off() {
     toggle(&mut d);
     assert!(hover(&mut d, "PlayButton").is_some(), "hints back on");
     d.key(Key::Named("Escape"));
+    d.assert_clean();
+}
+
+/// The modulation source buttons cut a long name at the end without "...",
+/// as the original's "end" shortening does ("Low Pa" for "Low Pass").
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn source_buttons_cut_names_without_an_ellipsis() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("name macro 1");
+    d.s.ed.model.doc.set("Macro0Name", "Low Pass Filter Sweep");
+    d.s.ed.sync();
+    // The name was set on the model, not through the rename field.
+    let all = d.app().root.rect;
+    d.app().invalidate_rect(all);
+    d.frame();
+    let path = d.app().root.path_of("Src21").expect("macro 1 source button");
+    let c = d.app().ctrl(&path).expect("button").clone();
+    assert_eq!(c.text, "Low Pass Filter Sweep");
+    let app = d.app();
+    let styles = &app.skin.styles;
+    assert_eq!(styles.shorten(&c.style), dreist_gui::style::Shorten::End, "{} shortens at the end", c.style);
+    let font = styles.font(&c.style);
+    let shown = app.fonts.shorten(&font, &c.text, c.rect.w as f32, styles.shorten(&c.style));
+    assert!(!shown.contains("..."), "no ellipsis: {shown:?}");
+    assert!(!shown.is_empty() && c.text.starts_with(&shown) && shown.len() < c.text.len(), "the name's start: {shown:?}");
     d.assert_clean();
 }
 
@@ -1062,6 +1482,47 @@ fn slice_info_folder_option() {
         assert!(!files[1].with_extension("gsa").exists(), "nothing next to the sample");
         d.assert_clean();
     });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Check boxes draw their tick through the check-box renderer, and the
+/// slicer shows Bars / Beats with two decimals, as the original does; each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn checkboxes_tick_and_slicer_bars_show_decimals() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("slicer-boxes");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the samples folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
+    let rel = d.app().ctrl(&page).and_then(|c| c.path_of("SliceModeButton")).expect("Slice");
+    d.step("click Slice");
+    d.click(&[page, rel].concat());
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    d.step("press browser row 1");
+    d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * 1.0, MouseButton::Left);
+    d.settle(30);
+    assert!(d.s.ed.slicer.open, "the slicer is open");
+    let auto = d.app().root.path_of("AutoDetect").expect("Auto");
+    assert_eq!(d.app().ctrl(&auto).and_then(|c| c.attr("renderer")), Some("CheckBoxButtonRenderer"));
+    d.step("click Auto");
+    d.click(&auto);
+    d.settle(10);
+    for name in ["BarsBox", "BeatsBox"] {
+        let p = d.app().root.path_of(name).expect(name);
+        let t = d.app().ctrl(&p).expect(name).text.clone();
+        let (_, frac) = t.split_once('.').unwrap_or_else(|| panic!("{name} {t:?} has decimals"));
+        assert_eq!(frac.len(), 2, "{name} {t:?}");
+    }
+    d.assert_clean();
+    let _ = files;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1184,6 +1645,45 @@ fn browser_ctrl(d: &mut Driver<Hosted>, name: &str) -> Vec<usize> {
     let page = d.s.ed.browser.as_ref().expect("browser").page().to_vec();
     let rel = d.app().ctrl(&page).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"));
     [page, rel].concat()
+}
+
+/// The layer filter Type menu and its closed box show the original's type
+/// names ("LPF 2 pole", not "L2") for the SVF and, after Algorithm, the
+/// other cores, with the filter on. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn filter_type_box_shows_the_long_names() {
+    use crate::popups::{MS20_TYPE_NAMES, SH101_TYPE_NAMES, SVF_TYPE_NAMES};
+    let Some(mut d) = driver(1.0) else { return };
+    // Filter Active on, so the filter's menus are live.
+    let ed = &mut d.s.ed;
+    let e = ed.model.engine;
+    let (pad, l) = (ed.model.pad[e], ed.model.layer[e]);
+    ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}")).set("FilterActive", 1.0);
+    ed.sync();
+    d.frame();
+    let ty = d.app().root.path_of("FilterType").expect("filter type");
+    let alg = d.app().root.path_of("FilterAlgorithm").expect("filter algorithm");
+    assert_eq!(d.app().ctrl(&ty).unwrap().text, "LPF 2 pole");
+    for (a, names) in [(1usize, &SVF_TYPE_NAMES[..]), (0, &SH101_TYPE_NAMES[..]), (2, &MS20_TYPE_NAMES[..])] {
+        d.step(format!("algorithm {a}"));
+        d.click(&alg);
+        let m = d.app().menu.clone().expect("algorithm menu");
+        d.app().menu = None;
+        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "FilterAlgorithm".into(), index: a });
+        d.frame();
+        d.step("open the type menu");
+        d.click(&ty);
+        let m = d.app().menu.clone().expect("type menu");
+        assert_eq!(m.items.iter().map(String::as_str).collect::<Vec<_>>(), names);
+        d.app().menu = None;
+        let i = names.len() - 1;
+        d.step(format!("type {i}"));
+        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "FilterType".into(), index: i });
+        d.frame();
+        assert_eq!(d.app().ctrl(&ty).unwrap().text, names[i]);
+    }
+    d.assert_clean();
 }
 
 /// Dreist #166 / #170: a plugin window closed and opened again shows the
