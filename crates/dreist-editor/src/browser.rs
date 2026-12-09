@@ -896,6 +896,15 @@ fn sources(favourites: &[PathBuf], searches: &[String], shortlists: &[(String, V
     v
 }
 
+/// Search results as the file list shows them: it keeps only the items
+/// it can open ([re:0d7c4e]: folders and the files the folder listing
+/// shows), so a match of another type (a `.gsa`) is left out.
+fn search_results(locs: &[(PathBuf, bool)], opts: &[crate::search::SearchOption], match_all: bool) -> Vec<Entry> {
+    let mut v: Vec<Entry> = crate::search::scan(locs, opts, match_all).into_iter().filter(|(p, dir)| *dir || p.extension().is_some_and(listed)).map(|(p, dir)| Entry::scanned(p, dir)).collect();
+    v.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    v
+}
+
 fn list(dir: &Path) -> Vec<Entry> {
     let mut v: Vec<Entry> = std::fs::read_dir(dir)
         .map(|rd| {
@@ -1796,9 +1805,7 @@ impl Browser {
         if self.pane.favourites {
             locs.extend(self.favourites.iter().filter(|f| f.is_dir()).map(|f| (f.clone(), deep)));
         }
-        let mut v: Vec<Entry> = crate::search::scan(&locs, opts, match_all).into_iter().map(|(p, dir)| Entry::scanned(p, dir)).collect();
-        v.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-        v
+        search_results(&locs, opts, match_all)
     }
 
     /// Advanced search pane "Search".
@@ -2696,6 +2703,20 @@ fn disk_icon(p: &mut Painter, r: RectF, ink: Colour, paper: Colour) {
 #[cfg(test)]
 mod search_tests {
     use super::*;
+
+    #[test]
+    fn search_lists_only_what_the_file_list_opens() {
+        let d = std::env::temp_dir().join(format!("dreist-search-types-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Omid folder")).unwrap();
+        for f in ["02 Omid.wav", "02 Omid.gsa", "Omid notes.txt", "Omid.geist"] {
+            std::fs::write(d.join(f), b"").unwrap();
+        }
+        let v = search_results(&[(d.clone(), false)], &[crate::search::SearchOption::name_contains("omid")], false);
+        let names: Vec<String> = v.iter().map(|e| e.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(names, ["Omid folder", "02 Omid.wav", "Omid.geist"]);
+    }
 
     #[test]
     fn compressed_audio_is_listed_as_audio() {
