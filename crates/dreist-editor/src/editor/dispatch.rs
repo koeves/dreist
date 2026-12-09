@@ -359,6 +359,7 @@ impl Editor {
             m.sync(&mut self.app, &self.model);
         }
         if let Some(sc) = &mut self.scenes {
+            sc.key_mode = self.modals.options.int("MIDINumbering", 1).clamp(0, 2) as u8;
             sc.sync(&mut self.app, &self.model);
         }
         if let Some(mm) = &mut self.midimap {
