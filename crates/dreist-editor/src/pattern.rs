@@ -3076,9 +3076,9 @@ fn filter_type_text(algorithm: Option<f32>, f: f32) -> String {
         k => names.get(k as usize).map(|s| s.to_string()).unwrap_or_default(),
     };
     match algorithm.map(|a| (a * 3.0).round() as i32) {
-        None | Some(1) => pick(&crate::popups::SVF_MODES, 10.0),
-        Some(0) => pick(&dreist_dsp::sh101::SH101_MODES, 22.0),
-        Some(2) => pick(&dreist_dsp::ms20::MS20_MODES, 4.0),
+        None | Some(1) => pick(&crate::popups::SVF_TYPE_NAMES, 10.0),
+        Some(0) => pick(&crate::popups::SH101_TYPE_NAMES, 22.0),
+        Some(2) => pick(&crate::popups::MS20_TYPE_NAMES, 4.0),
         _ => match (f * 3.0) as i32 {
             0 => "As layer setup".into(),
             1 => "Positive".into(),
