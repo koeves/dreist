@@ -215,6 +215,73 @@ fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
     (dir, files)
 }
 
+/// The original's disabled states: the filter knobs and menus while the
+/// filter is off (a click opens no menu), the loop knobs outside the
+/// Looping mode, and an empty layer's strip in the Layer Mixer.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn disabled_controls_follow_the_layer() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.frame();
+    let path = |d: &mut Driver<Hosted>, n: &str| d.s.ed.app.root.path_of(n).unwrap();
+    let enabled = |d: &mut Driver<Hosted>, n: &str| {
+        let p = d.s.ed.app.root.path_of(n).unwrap();
+        d.app().ctrl(&p).unwrap().enabled
+    };
+    for n in ["Cutoff", "Resonance", "FilterDrive", "FilterAlgorithm", "FilterType", "XFadeLoopTime", "SampleLoopStartPoint", "LoopInRelease"] {
+        assert!(!enabled(&mut d, n), "{n} is live on a new layer");
+    }
+    assert!(enabled(&mut d, "VoiceGain"));
+    let alg = path(&mut d, "FilterAlgorithm");
+    assert!(d.app().shown(&alg));
+    d.step("click the Algorithm menu with the filter off");
+    d.click(&alg);
+    assert!(d.s.ed.app.menu.is_none(), "a disabled menu opened");
+    let (e, pad, l) = (d.s.ed.model.engine, d.s.ed.model.pad[0], d.s.ed.model.layer[0]);
+    {
+        let layer = d.s.ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", &format!("Layer{l}"));
+        layer.set("FilterActive", 1.0);
+        layer.set("PlaybackMode", "Looping");
+    }
+    d.s.ed.sync();
+    d.frame();
+    for n in ["Cutoff", "FilterAlgorithm", "FilterType", "XFadeLoopTime", "AltLoopMode"] {
+        assert!(enabled(&mut d, n), "{n} stays off");
+    }
+    d.step("click the Algorithm menu with the filter on");
+    d.click(&alg);
+    assert!(d.s.ed.app.menu.is_some(), "the Algorithm menu opens");
+    d.s.ed.app.menu = None;
+    // Layer Mixer: layer 0 holds a sample, layer 1 is empty.
+    let (dir, files) = samples("disabled");
+    d.s.ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", "Layer0").set("AudioFileName", files[0].to_string_lossy());
+    d.s.ed.model.editor_tab = 3;
+    d.s.ed.sync();
+    d.frame();
+    let mut knobs = Vec::new();
+    fn named(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        if c.name == "PanKnob" && c.visible {
+            out.push(path.clone());
+        }
+        for (i, k) in c.children.iter().enumerate() {
+            path.push(i);
+            named(k, path, out);
+            path.pop();
+        }
+    }
+    named(&d.app().root, &mut Vec::new(), &mut knobs);
+    let knobs: Vec<Vec<usize>> = knobs.into_iter().filter(|p| d.app().shown(p)).collect();
+    assert!(d.app().ctrl(&knobs[0]).unwrap().enabled, "a loaded layer's pan is live");
+    let empty = knobs[1].clone();
+    assert!(!d.app().ctrl(&empty).unwrap().enabled, "an empty layer's pan is disabled");
+    let (x, y) = d.centre(&empty);
+    d.step("drag an empty layer's pan knob");
+    d.drag((x, y), (x, y - 40.0), 6);
+    assert!((d.app().ctrl(&empty).unwrap().value - 0.5).abs() < 1e-3, "the disabled knob turned");
+    let _ = std::fs::remove_dir_all(dir);
+    d.assert_clean();
+}
+
 /// Dreist #186: dragging a Layer Mixer pan knob turns the knob (each
 /// frame checked), and the knob shows the layer's stored pan.
 #[test]
@@ -222,6 +289,10 @@ fn samples(name: &str) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 fn layer_mixer_pan_knob_follows_the_drag() {
     let Some(mut d) = driver(1.0) else { return };
     d.step("Layer Mixer tab");
+    // An empty layer's strip is disabled: layer 0 holds a sample.
+    let (dir, files) = samples("pan");
+    let (e, pad) = (d.s.ed.model.engine, d.s.ed.model.pad[d.s.ed.model.engine]);
+    d.s.ed.model.engine_mut(e).child_mut_or_insert("Pad", &format!("Pad{pad}")).child_mut_or_insert("Layer", "Layer0").set("AudioFileName", files[0].to_string_lossy());
     d.s.ed.model.editor_tab = 3;
     d.s.ed.sync();
     d.frame();
@@ -246,6 +317,7 @@ fn layer_mixer_pan_knob_follows_the_drag() {
     let (e, pad) = (d.s.ed.model.engine, d.s.ed.model.pad[d.s.ed.model.engine]);
     let stored = d.s.ed.model.layer_node(e, pad, 0).and_then(|n| n.f32("LayerPan")).unwrap_or(0.5);
     assert!((stored - v).abs() < 1e-3, "the knob shows the stored pan: {v} vs {stored}");
+    let _ = std::fs::remove_dir_all(dir);
     d.assert_clean();
 }
 
