@@ -760,6 +760,50 @@ fn run_configs(name: &str, configs: &[Config]) {
     }
 }
 
+/// The global mixer's engine and aux strips read "Master" when unrouted and
+/// their output menus start at Master; a pick routes the strip, each frame
+/// checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn global_mixer_outputs_read_master() {
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        d.step("open the global mixer");
+        d.s.ed.model.editor_tab = 5;
+        d.s.ed.sync();
+        d.frame();
+        fn shown(c: &Ctrl, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if !c.visible {
+                return;
+            }
+            if c.name == "OutputCombo" {
+                out.push(path.clone());
+            }
+            for (i, k) in c.children.iter().enumerate() {
+                path.push(i);
+                shown(k, path, out);
+                path.pop();
+            }
+        }
+        let mut combos = Vec::new();
+        shown(&d.app().root, &mut Vec::new(), &mut combos);
+        assert!(!combos.is_empty(), "output menus shown");
+        for c in &combos {
+            assert_eq!(d.app().ctrl(c).unwrap().text, "Master");
+        }
+        d.step("open the first engine's output menu");
+        d.click(&combos[0]);
+        assert_eq!(d.app().menu.as_ref().and_then(|m| m.items.first().cloned()).as_deref(), Some("Master"));
+        d.step("pick S 1");
+        d.s.ed.handle(&UiEvent::MenuSelected { anchor: combos[0].clone(), name: "OutputCombo".into(), index: 1 });
+        d.app().menu = None;
+        d.s.ed.sync();
+        d.frame();
+        assert_eq!(d.app().ctrl(&combos[0]).unwrap().text, "S 1");
+        d.assert_clean();
+    }
+}
+
 /// Dreist #173: with Slice and Preview on, browser presses open the slicer
 /// and play the file; further presses switch the open slicer to them.
 #[test]
