@@ -207,6 +207,8 @@ pub struct Editor {
     /// "Reset all engines" confirmation; the engine being renamed.
     engine_menu: Option<(Vec<usize>, usize, Vec<EngineAction>)>,
     engine_rename: Option<usize>,
+    /// When the undo / redo popup showed.
+    undo_popup: Option<std::time::Instant>,
     /// An open pad bank menu: the button and its bank.
     bank_menu: Option<(Vec<usize>, usize)>,
     /// A typed knob edit in progress: the knob, its id and the conversion.
@@ -257,6 +259,18 @@ pub struct Editor {
     popup_paths: dreist_gui::app::PathCache,
 }
 
+/// An editor window's view beyond the document ([`Editor::view_state`]).
+#[derive(Clone, Debug, Default)]
+pub struct ViewState {
+    bank: usize,
+    pad: [usize; model::ENGINES],
+    layer: [usize; model::ENGINES],
+    editor_tab: usize,
+    utility_tab: usize,
+    source: usize,
+    browser: Option<browser::BrowserView>,
+}
+
 #[derive(Debug)]
 pub struct EditorError(pub String);
 
@@ -277,6 +291,9 @@ impl Editor {
     pub fn new(theme: &str, model: Model) -> Result<Editor, EditorError> {
         // Unit tests restore no user's layout.
         let o = if cfg!(test) { options::Options::default() } else { options::Options::load() };
+        if !cfg!(test) {
+            dreist_engine::gsa::configure(options::slice_info_places(&o));
+        }
         Self::with_layout(theme, model, &o)
     }
 
@@ -348,6 +365,7 @@ impl Editor {
             passive: true,
             ..Ctrl::default()
         });
+        root.children.push(editor::undo_popup::overlay());
         let slicer = slicer::Slicer::build(&mut skin, &mut root)?;
         let modals = modal::Modals::build(&mut skin, &mut root)?;
         let filefind = filefind::FileFind::build(&mut skin, &mut root)?;
@@ -367,6 +385,7 @@ impl Editor {
             knob_menu: None,
             engine_menu: None,
             engine_rename: None,
+            undo_popup: None,
             bank_menu: None,
             knob_edit: None,
             file_menu: None,
@@ -600,6 +619,23 @@ impl Editor {
         self.slicer.flush(&mut self.model, &mut self.outbox);
         self.sync();
         ok
+    }
+
+    /// What this window shows beyond the document (tabs, selections, the
+    /// browser), for the plugin instance's next window.
+    pub fn view_state(&self) -> ViewState {
+        let m = &self.model;
+        ViewState { bank: m.bank, pad: m.pad, layer: m.layer, editor_tab: m.editor_tab, utility_tab: m.utility_tab, source: m.source, browser: self.browser.as_ref().map(browser::Browser::view_state) }
+    }
+
+    /// Show what [`Editor::view_state`] kept from an earlier window.
+    pub fn restore_view(&mut self, v: &ViewState) {
+        let m = &mut self.model;
+        (m.bank, m.pad, m.layer, m.editor_tab, m.utility_tab, m.source) = (v.bank, v.pad, v.layer, v.editor_tab, v.utility_tab, v.source);
+        if let (Some(b), Some(bv)) = (self.browser.as_mut(), &v.browser) {
+            b.restore_view(bv);
+        }
+        self.sync();
     }
 
     /// Replace the document (project loaded or reset).

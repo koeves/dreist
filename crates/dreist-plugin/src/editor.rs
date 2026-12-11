@@ -72,6 +72,9 @@ pub struct Bridge {
     /// Running as the standalone app (late blocks are dropouts there; a
     /// host may call irregularly).
     pub standalone: std::sync::atomic::AtomicBool,
+    /// What the last editor window showed beyond the document (tabs,
+    /// selections, the browser's folder and toggles), for the next one.
+    pub view: Mutex<Option<dreist_editor::ViewState>>,
 }
 
 /// A lock that survives a panic elsewhere (the data is plain state).
@@ -362,10 +365,14 @@ impl Editor for DreistEditor {
         let gui = match DreistGui::new(&self.theme, model) {
             Ok(mut g) => {
                 g.project_path = project_path;
+                if let Some(v) = lock(&self.bridge.view).as_ref() {
+                    g.restore_view(v);
+                }
                 g.menu_bar = cfg!(feature = "standalone");
                 #[cfg(feature = "standalone")]
                 {
                     g.devices.host = Some(Box::new(crate::standalone::Host));
+                    dreist_gui::window::take_keyboard_focus(true);
                     let (app_items, menus) = g.menu_bar_items();
                     dreist_gui::menubar::install(dreist_editor::product(), &app_items, &menus);
                 }
@@ -435,7 +442,8 @@ impl Editor for DreistEditor {
                     Command::ExportAudio { doc, samples, path, options, reveal, status } => {
                         let sr = f32::from_bits(bridge.sample_rate.load(std::sync::atomic::Ordering::Relaxed));
                         let sr = if sr > 0.0 { sr as u32 } else { 44100 };
-                        std::thread::spawn(move || {
+                        let st = status.clone();
+                        let spawned = dreist_engine::jobs::spawn("export", move || {
                             let samples = samples.unwrap_or_else(|| std::path::PathBuf::from("."));
                             match dreist_editor::command::run_export(&doc, &samples, &path, sr, &options, status.as_ref()) {
                                 Ok(r) => {
@@ -452,6 +460,13 @@ impl Editor for DreistEditor {
                                 Err(e) => nih_log!("export failed: {e}"),
                             }
                         });
+                        // No thread: the export dialog shows the error.
+                        if let Err(e) = spawned {
+                            nih_log!("export failed: {e}");
+                            if let Some(Ok(mut g)) = st.as_ref().map(|s| s.lock()) {
+                                g.result = Some(Err(e.to_string()));
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -488,6 +503,7 @@ impl Editor for DreistEditor {
                 // The last call: the final document, then the headless
                 // sync takes over.
                 sync_session(&bridge, &params, ed, true);
+                *lock(&bridge.view) = Some(ed.view_state());
                 bridge.editor_open.store(false, std::sync::atomic::Ordering::Release);
                 return;
             }
@@ -527,6 +543,7 @@ impl Editor for DreistEditor {
             }
             ed.model.memory = Some(bridge.sample_bytes.load(Ordering::Acquire));
             ed.set_playback(inbox.playing, inbox.steps, inbox.song_pos);
+            ed.set_preview_position(inbox.preview_pos);
             // The preview volume is editor-side.
             if let Some(view) = inbox.sampler.take() {
                 let sampler = dreist_editor::model::SamplerView { preview_volume: ed.model.sampler.preview_volume, ..view };

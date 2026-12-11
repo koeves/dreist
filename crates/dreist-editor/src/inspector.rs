@@ -53,6 +53,29 @@ pub fn layer_toggle_state(node: Option<&dreist_formats::Node>, name: &str) -> Op
     })
 }
 
+/// Which LayerParams controls are live for the selected layer.
+/// As in the original's layer panel: the filter knobs and both filter
+/// menus follow Filter Active (always live in MIDI learn), and the loop
+/// knobs with Release / Alternate are live only in the Looping mode.
+pub fn layer_enables(c: &mut Ctrl, model: &Model, learning: bool) {
+    let e = model.engine;
+    let (p, l) = (model.pad[e], model.layer[e]);
+    let filter = learning || model.layer_param(e, p, l, LayerParam::FilterActive) >= 0.5;
+    let mode = model.layer_node(e, p, l).and_then(|n| n.attr("PlaybackMode")).map(str::trim).map(dreist_dsp::voice::PlaybackMode::from_name);
+    let looping = matches!(mode, Some(dreist_dsp::voice::PlaybackMode::Looping));
+    fn walk(c: &mut Ctrl, filter: bool, looping: bool) {
+        for k in &mut c.children {
+            match k.name.as_str() {
+                "Cutoff" | "Resonance" | "FilterDrive" | "FilterAlgorithm" | "FilterType" => k.enabled = filter,
+                "SampleLoopStartPoint" | "SampleLoopEndPoint" | "XFadeLoopTime" | "XFadeLoopCurve" | "LoopInRelease" | "AltLoopMode" => k.enabled = looping,
+                _ => {}
+            }
+            walk(k, filter, looping);
+        }
+    }
+    walk(c, filter, looping);
+}
+
 pub fn param_for_control(name: &str) -> Option<LayerParam> {
     let n = match name {
         "Cutoff" => "FilterCutoff",
@@ -83,6 +106,14 @@ impl Inspector {
 impl crate::Editor {
     /// Per frame: repaint waveforms decoded in the background.
     pub fn poll_waveforms(&mut self) -> bool {
+        self.end_cancelled_rename();
+        self.tick_undo_popup();
+        // Every frame: a slicer drag released without an event (nothing
+        // changed on release) still extracts to the pads.
+        if self.slicer.pending() && !self.app.pressing() {
+            self.slicer.flush(&mut self.model, &mut self.outbox);
+            self.sync();
+        }
         self.inspector.poll_waveforms(&mut self.app, &self.model)
     }
 
@@ -355,7 +386,7 @@ impl Inspector {
     /// "Free Envelope " and its stage ("Attack: 0.25 sec", "Decay: … sec,
     /// Sustain: 050%" when the sustain handle is hidden, curves "Attack
     /// Curve: +20%") — else the marker under the pointer.
-    pub fn wave_tooltip(&self, app: &App, model: &Model, path: &[usize], x: f32, y: f32) -> Option<String> {
+    pub fn wave_tooltip(&self, app: &App, model: &Model, path: &[usize], x: f32, y: f32, hints: bool) -> Option<String> {
         let e = model.engine;
         let (p, l) = (model.pad[e], model.layer[e]);
         let c = app.ctrl(path)?;
@@ -377,13 +408,15 @@ impl Inspector {
             let (ay, ah) = geo.area(amp, self.env_visible)?;
             let sustain_shown = env_handles(model, e, p, l, amp, &mode, &geo, ay, ah).iter().any(|(i, _)| *i == 2);
             let curve = |i: usize| (v(i) * 200.0 - 100.0) as i64;
+            // #200: what the hold does, while hovering with hints on.
+            let hold_note = if app.dragging || !hints { "" } else { crate::tooltips::hold_note(&mode) };
             let stage = match k {
                 0 => format!("Attack: {:.2} sec", secs(0, 10.0)),
                 1 if !sustain_shown => format!("Decay: {:.2} sec, Sustain: {sus:03}%", secs(1, 10.0)),
                 1 => format!("Decay: {:.2} sec", secs(1, 10.0)),
                 2 => format!("Sustain: {sus:03}%"),
-                3 if !sustain_shown => format!("Hold: {:.2} sec, Sustain: {sus:03}%", secs(3, 60.0)),
-                3 => format!("Hold: {:.2} sec", secs(3, 60.0)),
+                3 if !sustain_shown => format!("Hold{}: {:.2} sec, Sustain: {sus:03}%", hold_note, secs(3, 60.0)),
+                3 => format!("Hold{}: {:.2} sec", hold_note, secs(3, 60.0)),
                 4 => format!("Release: {:.2} sec", secs(4, 15.0)),
                 5 => format!("Attack Curve: {:+3}%", curve(5)),
                 6 => format!("Decay Curve: {:+3}%", curve(6)),
@@ -452,8 +485,9 @@ impl Inspector {
     /// SP / EP / LS / LE (the toolbar names PS / PE / LS / LE):
     /// hidden, shown only in MIDI learn mode ([re:7fd1e4]
     /// [re:cca449]) as learn targets for the markers.
-    pub fn learn_buttons(&self, app: &mut App, learning: bool) {
+    pub fn learn_buttons(&self, app: &mut App, model: &Model, learning: bool) {
         let Some(c) = self.params.as_ref().and_then(|p| app.ctrl_mut(p)) else { return };
+        layer_enables(c, model, learning);
         fn walk(c: &mut Ctrl, on: bool) {
             for k in &mut c.children {
                 if matches!(k.name.as_str(), "PS" | "PE" | "LS" | "LE") && k.class == "CtrlButton" {
@@ -1066,13 +1100,25 @@ impl Inspector {
         let (wy, full_h) = (crate::timeline::WAVE_TOP, h);
         let h = (full_h - wy).max(1.0);
         let centre = s.colour(WAVE_STYLE, "colCenterLine", purple);
-        p.line(0.0, wy + (h / 2.0).floor() + 0.5, w, wy + (h / 2.0).floor() + 0.5, centre.with_alpha(0.5), 1.0);
+        let centre_line = |p: &mut Painter, y: f32, lh: f32| p.line(0.0, y + (lh / 2.0).floor() + 0.5, w, y + (lh / 2.0).floor() + 0.5, centre.with_alpha(0.5), 1.0);
         let Some(path) = model.layer_sample(e, pad, l) else {
+            centre_line(p, wy, h);
             p.fill_rect(RectF::new(0.0, 0.0, w, wy), s.colour(WAVE_STYLE, "colTimelineBackground", purple));
             return;
         };
         let mut cache = self.peaks.borrow_mut();
-        let Some(pk) = cache.get(&path) else { return };
+        let Some(pk) = cache.get(&path) else {
+            centre_line(p, wy, h);
+            return;
+        };
+        // One lane per channel, left above right, each the waveform height
+        // over the channel count (integer division, no gap; [re:3ce5a0],
+        // [re:3ce420], [re:36cf20]).
+        let lanes = pk.channels.len().max(1);
+        let lane_h = if lanes > 1 { ((h as i32) / lanes as i32) as f32 } else { h };
+        for k in 0..lanes {
+            centre_line(p, wy + k as f32 * lane_h, lane_h);
+        }
         let line = s.colour(WAVE_STYLE, "colLine", purple);
         let disabled = s.colour(WAVE_STYLE, "colLineDisabled", line);
         let looping_col = s.colour(WAVE_STYLE, "colLineLooping", line);
@@ -1085,21 +1131,24 @@ impl Inspector {
         // Frame at column edge x, in f64: a long file has more frames than
         // f32 resolves.
         let frame_of = |x: f32| (v0 as f64 + x as f64 / w.max(1.0) as f64 * vl as f64) * span as f64;
-        for x in 0..cols {
-            let fa = frame_of(x as f32);
-            let fb = frame_of(x as f32 + 1.0);
-            let Some((lo, hi)) = pk.range(0, fa, fb) else { break };
-            let frame = fa as u32;
-            let line = if frame < m.start || frame >= m.end {
-                disabled
-            } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
-                looping_col
-            } else {
-                line
-            };
-            let y0 = wy + h / 2.0 - hi.clamp(-1.0, 1.0) * h / 2.0;
-            let y1 = wy + h / 2.0 - lo.clamp(-1.0, 1.0) * h / 2.0;
-            p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
+        for k in 0..lanes {
+            let ly = wy + k as f32 * lane_h;
+            for x in 0..cols {
+                let fa = frame_of(x as f32);
+                let fb = frame_of(x as f32 + 1.0);
+                let Some((lo, hi)) = pk.range(k, fa, fb) else { break };
+                let frame = fa as u32;
+                let line = if frame < m.start || frame >= m.end {
+                    disabled
+                } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
+                    looping_col
+                } else {
+                    line
+                };
+                let y0 = ly + lane_h / 2.0 - hi.clamp(-1.0, 1.0) * lane_h / 2.0;
+                let y1 = ly + lane_h / 2.0 - lo.clamp(-1.0, 1.0) * lane_h / 2.0;
+                p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
+            }
         }
         // Timeline ([re:ad103f]) and the marker strip, over the span
         // ([re:e08975]).
@@ -1543,23 +1592,33 @@ fn envelope_points(model: &Model, e: usize, p: usize, l: usize, amp: bool, mode:
     let gated = matches!(mode, "Gated" | "Looping");
     let sustain_end = if gated { (start_t + a + d).max(end_t) - start_t } else { a + d + hold };
     let total = (sustain_end + r).max(1e-3);
-    // Enough steps for a smooth curve.
+    // Run the envelope finely enough that its 4-sample minimum attack and
+    // whole-sample segment lengths stay far below a pixel (#197), then keep
+    // about 600 points plus every corner.
     let steps = 600usize;
-    let sr = steps as f32 / total;
+    let sr = (steps as f32 / total).max(1000.0).min(200_000.0 / total);
+    let n = (total * sr).ceil() as usize;
     let mut env = dreist_dsp::envelope::Envelope::new(sr);
     env.initialize(&params, !gated, 1.0);
     env.note_on();
-    let mut out = Vec::with_capacity(steps + 2);
-    let mut buf = [0.0f32; 1];
-    for i in 0..=steps {
-        let t = i as f32 / sr;
-        if gated && t >= sustain_end && i > 0 && (t - 1.0 / sr) < sustain_end {
+    let mut buf = vec![0.0f32; n + 1];
+    let off = gated.then(|| ((sustain_end * sr).ceil() as usize).clamp(1, n));
+    match off {
+        Some(k) => {
+            env.process(&mut buf[..k]);
             env.note_off();
+            env.process(&mut buf[k..]);
         }
-        env.process(&mut buf);
-        out.push((start_t + t, buf[0]));
+        None => {
+            env.process(&mut buf);
+        }
     }
-    out
+    let ai = (a * sr).floor().max(4.0) as usize;
+    let di = ai + (d * sr).floor() as usize;
+    let corners = [Some(ai), Some(di), (!gated).then(|| (di as f32 + hold * sr).ceil() as usize), off];
+    let stride = (n / steps).max(1);
+    let corner = |i: usize| corners.iter().flatten().any(|&c| i + 1 >= c && i <= c);
+    buf.iter().enumerate().filter(|&(i, _)| i % stride == 0 || i == n || corner(i)).map(|(i, v)| (start_t + i as f32 / sr, *v)).collect()
 }
 
 /// Sampling mode: the whole take fills the display (the take's start and
@@ -1614,6 +1673,29 @@ mod tests {
         // The decay handle also sets the sustain from y (not with shift).
         assert_eq!(env_drag_values(&model, 0, 0, 0, true, 1, (true, true), &g, 125.0, 25.0, false).len(), 2);
         assert_eq!(env_drag_values(&model, 0, 0, 0, true, 1, (true, true), &g, 125.0, 25.0, true).len(), 1);
+    }
+
+    /// #197: with a long hold or release the drawn attack still peaks
+    /// where its handle sits.
+    #[test]
+    fn envelope_curve_meets_the_attack_handle() {
+        use dreist_formats::Node;
+        for (mode, attack, hold, release) in [("OneShot", 0.3f32, 1.0f32, 0.8f32), ("OneShot", 0.5, 0.9, 1.0), ("Gated", 0.3, 0.0, 1.0), ("OneShot", 0.6, 0.0, 0.0)] {
+            let mut doc = Node::new("root", None);
+            let mut eng = Node::new("Engine", Some("Engine0"));
+            let mut pad = Node::new("Pad", Some("Pad0"));
+            let mut l = Node::new("Layer", Some("Layer0"));
+            l.set("AmpEnvAttack", attack).set("AmpEnvDecay", 0.5).set("AmpEnvSustain", 0.5).set("AmpEnvHold", hold).set("AmpEnvRelease", release);
+            pad.children.push(l);
+            eng.children.push(pad);
+            doc.children.push(eng);
+            let model = Model::new(doc);
+            let pts = envelope_points(&model, 0, 0, 0, true, mode, 1.0, 40.0);
+            let a = attack.powi(4) * 10.0;
+            let peak = pts.iter().find(|p| p.1 >= 1.0).expect("the curve reaches the peak").0 - 1.0;
+            assert!((peak - a).abs() < 0.01, "{mode} attack {attack}: peak at {peak} s, handle at {a} s");
+            assert!(pts.len() < 700, "{}", pts.len());
+        }
     }
 
     use super::*;
