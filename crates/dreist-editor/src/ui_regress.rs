@@ -579,6 +579,37 @@ fn by_overload(c: &Ctrl, overload: &str, path: &mut Vec<usize>) -> Option<Vec<us
     None
 }
 
+/// [re:7b2e94]: the track menu's Insert ▸ shows the pattern templates as
+/// pictures of their steps, no names, in file order; a pick inserts the
+/// template. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn insert_menu_shows_pattern_pictures() {
+    let Some(mut d) = driver(1.0) else { return };
+    let area = by_overload(&d.app().root, "TrackSelectArea", &mut Vec::new()).expect("a track row");
+    let templates = crate::patmenu::pattern_templates(&dreist_formats::paths::skin_dir());
+    assert!(!templates.is_empty());
+    d.step("right click the track name");
+    d.right_click(&area);
+    pick_menu(&mut d, "Insert ▸");
+    let m = d.app().menu.clone().expect("the Insert menu");
+    let shown: Vec<Vec<bool>> = m.items.iter().map(|i| dreist_gui::menu::pattern_steps(i).unwrap_or_else(|| panic!("a picture: {i:?}"))).collect();
+    assert_eq!(shown, templates.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>());
+    let widest = templates.iter().map(|(_, b)| b.len()).max().unwrap_or(0) as f32;
+    assert!(m.w >= widest * 11.0 + 2.0 + 10.0, "the pictures fit: {}", m.w);
+    d.frame();
+    pick_menu(&mut d, "");
+    assert!(d.app().menu.is_none());
+    let t = d.app().ctrl(&area[..area.len() - 1]).and_then(|r| r.attr("track")).and_then(|v| v.parse::<usize>().ok()).expect("the row's track");
+    let ed = &d.s.ed;
+    let e = ed.model.engine;
+    let pat = ed.model.pattern(e, ed.model.current_pattern(e));
+    let bits = &templates[0].1;
+    assert!((0..bits.len().min(pat.steps as usize)).all(|s| pat.tracks[t].steps[s].on == bits[s]), "the first template inserted");
+    d.cmd_key("z");
+    d.assert_clean();
+}
+
 fn find(d: &mut Driver<Hosted>, overload: &str) -> Option<Vec<usize>> {
     by_overload(&d.app().root, overload, &mut Vec::new())
 }
