@@ -61,6 +61,8 @@ pub struct Header {
     /// metronome output sub menu).
     options: Option<Vec<usize>>,
     menu: u8,
+    /// The Options menus a sub menu cascades from.
+    levels: dreist_gui::menu::Cascade<u8>,
     /// Indicator countdowns in timer ticks ([re:f5d1f8] MIDI,
     /// voices).
     midi_ticks: u32,
@@ -258,7 +260,7 @@ impl Header {
             }
             Some([h.clone(), c.path_of("OptionsButton")?].concat())
         });
-        Ok(Header { page: root.path_of("Header"), selectors, options, menu: 0, midi_ticks: 0, voice_ticks: 0, named: Default::default() })
+        Ok(Header { page: root.path_of("Header"), selectors, options, menu: 0, levels: Default::default(), midi_ticks: 0, voice_ticks: 0, named: Default::default() })
     }
 
     pub fn sync(&self, app: &mut App, model: &Model, learn: bool) {
@@ -428,13 +430,14 @@ impl Header {
                 }
                 return true;
             }
-            UiEvent::MenuSlider { anchor, index: 13, value } if self.menu == 1 && self.options.as_ref() == Some(anchor) => {
+            // The metronome level (only in the Options menu itself).
+            UiEvent::MenuSlider { anchor, index: 13, value } if self.menu != 0 && self.options.as_ref() == Some(anchor) => {
                 metronome_mut(model).set("Gain", dreist_formats::node::format_g16(*value as f64));
                 out.push(msg(id::SET_METRONOME_LEVEL, &[], &[*value]));
                 return true;
             }
             UiEvent::MenuSelected { anchor, index, .. } if self.menu != 0 && self.options.as_ref() == Some(anchor) => {
-                let menu = std::mem::replace(&mut self.menu, 0);
+                let menu = self.levels.pick(app, Some(std::mem::replace(&mut self.menu, 0))).unwrap_or(0);
                 self.option_chosen(app, model, menu, *index, out);
                 return true;
             }

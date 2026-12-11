@@ -53,6 +53,8 @@ pub struct Learn {
     pub labels: HashMap<Vec<usize>, String>,
     pub last_cc: u32,
     pub menu: Option<MenuStage>,
+    /// The menu stages a sub menu cascades from.
+    pub levels: dreist_gui::menu::Cascade<MenuStage>,
     /// Absolute rects of learnable controls (filled while active).
     pub rects: Vec<(Rect, Option<String>, bool)>,
 }
