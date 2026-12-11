@@ -439,7 +439,9 @@ impl PatMenu {
                 true
             }
             Action::InsertMenu => {
-                let items = pattern_templates(&dreist_formats::paths::skin_dir()).into_iter().enumerate().map(|(i, (name, _))| (name, Action::Insert(i), true)).collect();
+                // [re:7b2e94]: the templates as pictures of their steps.
+                let items =
+                    pattern_templates(&dreist_formats::paths::skin_dir()).into_iter().enumerate().map(|(i, (_, bits))| (dreist_gui::menu::pattern_item(&bits), Action::Insert(i), true)).collect();
                 self.show(app, anchor, n, items);
                 false
             }

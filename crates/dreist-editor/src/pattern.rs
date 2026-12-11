@@ -2361,8 +2361,9 @@ impl PatternPanel {
                 true
             }
             EventAction::InsertMenu => {
+                // [re:7b2e94]: the templates as pictures of their steps.
                 let templates = crate::patmenu::pattern_templates(&self.resources);
-                let labels = templates.iter().map(|(n, _)| n.clone()).collect();
+                let labels = templates.iter().map(|(_, bits)| dreist_gui::menu::pattern_item(bits)).collect();
                 self.event_menu = Some(EventMenu { anchor: m.anchor.clone(), track, step, actions: (0..templates.len()).map(EventAction::Insert).collect() });
                 app.open_menu(&m.anchor, labels, None);
                 false
