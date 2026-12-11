@@ -364,6 +364,11 @@ pub struct Browser {
     menu_entry: Option<usize>,
     /// Actions of the open file list menu.
     menu: Vec<FileAction>,
+    /// The menus a sub menu cascades from: file list, source list and
+    /// header Options menu states.
+    menu_levels: dreist_gui::menu::Cascade<Vec<FileAction>>,
+    source_levels: dreist_gui::menu::Cascade<(usize, Vec<SourceAction>)>,
+    header_levels: dreist_gui::menu::Cascade<u8>,
     /// Header Options menu open ([re:5eecea]): 1 the
     /// menu, 2 its Preview output submenu.
     header_menu: u8,
@@ -1105,6 +1110,9 @@ impl Browser {
             menu_entry: None,
             menu: Vec::new(),
             header_menu: 0,
+            menu_levels: Default::default(),
+            source_levels: Default::default(),
+            header_levels: Default::default(),
             pane: Default::default(),
             source_menu: None,
             renaming: None,
@@ -2076,7 +2084,7 @@ impl Browser {
                 true
             }
             UiEvent::MenuSelected { anchor, index, .. } if self.source_menu.is_some() && anchor.starts_with(&self.page) => {
-                let Some((i, actions)) = self.source_menu.take() else { return false };
+                let Some((i, actions)) = self.source_levels.pick(app, self.source_menu.take()) else { return false };
                 let a = actions.get(*index).copied().unwrap_or(SourceAction::None);
                 let anchor = anchor.clone();
                 self.source_action(app, &anchor, i, a)
@@ -2134,7 +2142,7 @@ impl Browser {
                 true
             }
             UiEvent::MenuSelected { anchor, index, .. } if anchor.starts_with(&self.page) && !self.menu.is_empty() => {
-                let a = std::mem::take(&mut self.menu).get(*index).copied().unwrap_or(FileAction::None);
+                let a = self.menu_levels.pick(app, Some(std::mem::take(&mut self.menu))).and_then(|m| m.get(*index).copied()).unwrap_or(FileAction::None);
                 let anchor = anchor.clone();
                 let r = self.file_action(app, &anchor, a, model, out);
                 if self.menu.is_empty() {
@@ -2230,14 +2238,13 @@ impl Browser {
                 true
             }
             // Header Options ([re:5eecea] [re:ea2f28]).
-            UiEvent::MenuSelected { index, .. } if self.header_menu == 2 => {
-                self.header_menu = 0;
-                self.preview_output = (*index + 1).min(32);
-                out.push(crate::command::msg(dreist_engine::binding::id::SET_PREVIEW_OUTPUT, &[], &[self.preview_output as f32]));
-                true
-            }
-            UiEvent::MenuSelected { index, .. } if self.header_menu == 1 => {
-                self.header_menu = 0;
+            UiEvent::MenuSelected { index, .. } if self.header_menu != 0 => {
+                let level = self.header_levels.pick(app, Some(std::mem::take(&mut self.header_menu)));
+                if level == Some(2) {
+                    self.preview_output = (*index + 1).min(32);
+                    out.push(crate::command::msg(dreist_engine::binding::id::SET_PREVIEW_OUTPUT, &[], &[self.preview_output as f32]));
+                    return true;
+                }
                 match *index {
                     0 => {
                         self.new_shortlist(Vec::new());

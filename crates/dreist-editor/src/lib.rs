@@ -215,6 +215,8 @@ pub struct Editor {
     knob_edit: Option<(Vec<usize>, String, i32, dreist_formats::params::Curve)>,
     /// The open File menu level (main menu or a submenu) and its actions.
     file_menu: Option<Vec<FileAction>>,
+    /// The file menus a sub menu cascades from.
+    file_levels: dreist_gui::menu::Cascade<Vec<FileAction>>,
     /// Last file per part type and engine ([re:4196af] dialog paths): what
     /// "Save Engine" / "Save Kit" / … write to without asking.
     part_paths: std::collections::HashMap<(&'static str, usize), std::path::PathBuf>,
@@ -389,6 +391,7 @@ impl Editor {
             bank_menu: None,
             knob_edit: None,
             file_menu: None,
+            file_levels: Default::default(),
             part_paths: Default::default(),
             drop_label: String::new(),
             external_drag: None,

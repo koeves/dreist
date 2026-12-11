@@ -109,6 +109,8 @@ pub struct Clipboard {
 pub struct PadMenu {
     /// The pad the open menu is for, its item actions and anchor.
     open: Option<(usize, Vec<PadAction>, Vec<usize>)>,
+    /// The same for each menu a sub menu cascades from.
+    levels: dreist_gui::menu::Cascade<(usize, Vec<PadAction>, Vec<usize>)>,
 }
 
 impl PadMenu {
@@ -279,15 +281,6 @@ impl PadMenu {
         app.open_menu(anchor, labels, None);
     }
 
-    /// A layer sub menu (the layers an item acts on): at the pointer,
-    /// over the item that opened it, not back under the pad.
-    fn show_sub(&mut self, app: &mut App, anchor: &[usize], pad: usize, items: Vec<(String, PadAction, bool)>) {
-        self.show(app, anchor, pad, items);
-        if let Some(m) = app.menu.take() {
-            app.open_menu_at_pointer(anchor, m.items, m.checked);
-        }
-    }
-
     /// `ConstructPadMenu` for pad `p`. With other pads selected too the
     /// original drops cut/copy/paste, the layer, rename, move and sample
     /// items, and "Clear pad" stays disabled (its enable flag is only set by
@@ -345,9 +338,9 @@ impl PadMenu {
         self.show(app, anchor, p, items);
     }
 
-    /// A menu item was chosen; submenus open as successive menus.
+    /// A menu item was chosen; sub menus cascade beside their item.
     pub fn select(&mut self, app: &mut App, anchor: &[usize], model: &mut Model, clip: &mut Clipboard, index: usize, out: &mut Vec<Command>) -> Outcome {
-        let Some((p, actions, _)) = self.open.take() else { return Outcome::default() };
+        let Some((p, actions, _)) = self.levels.pick(app, self.open.take()) else { return Outcome::default() };
         let a = actions.get(index).copied().unwrap_or(PadAction::None);
         let e = model.engine;
         let rebuild = |model: &mut Model, out: &mut Vec<Command>| out.push(model.rebuild_command());
@@ -380,7 +373,7 @@ impl PadMenu {
             PadAction::None => Outcome::default(),
             PadAction::ClearLayerMenu => {
                 let items = layer_items(model, &PadAction::ClearLayer, true);
-                self.show_sub(app, anchor, p, items);
+                self.show(app, anchor, p, items);
                 Outcome::default()
             }
             PadAction::PathMenu | PadAction::ParentMenu | PadAction::RevealMenu | PadAction::SaveMenu => {
@@ -391,7 +384,7 @@ impl PadMenu {
                     _ => &PadAction::Reveal,
                 };
                 let items = layer_items(model, f, false);
-                self.show_sub(app, anchor, p, items);
+                self.show(app, anchor, p, items);
                 Outcome::default()
             }
             PadAction::SwapMenu | PadAction::CopyMenu | PadAction::MoveMenu => {
