@@ -469,6 +469,12 @@ enum FileAction {
 
 /// [re:5e37a7]: a [re:233db2] file
 /// ("No slice") in a folder stops browser slicing there.
+/// A sample the browser previews, slices and loads: an audio file or a
+/// REX loop (decoded through the REX library, [re:c0f57c]).
+fn is_sample(path: &Path) -> bool {
+    path.extension().is_some_and(|e| dreist_engine::audio::is_supported(&e.to_string_lossy())) || dreist_engine::rex::is_rex(path)
+}
+
 pub fn slicing_allowed(dir: &Path) -> bool {
     !dir.join(dreist_formats::legacy::NOSLICE_FILE).exists()
 }
@@ -1842,16 +1848,14 @@ impl Browser {
     /// Whether the slicer takes this entry (Slice on, an audio file in a
     /// folder that allows slicing).
     fn slices(&self, en: &Entry) -> bool {
-        let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && self.slice_mode && dreist_engine::audio::is_supported(&ext) && en.path.parent().is_none_or(slicing_allowed)
+        !en.dir && self.slice_mode && is_sample(&en.path) && en.path.parent().is_none_or(slicing_allowed)
     }
 
     /// Whether a press on this file acts on it ([re:29be50]): it loads
     /// (Auto load, or Slice where the slicer takes it) or previews (Preview,
     /// an audio file).
     fn acts_on_press(&self, en: &Entry) -> bool {
-        let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && (self.auto_load || self.slices(en) || self.preview_mode && dreist_engine::audio::is_supported(&ext))
+        !en.dir && (self.auto_load || self.slices(en) || self.preview_mode && is_sample(&en.path))
     }
 
     #[cfg(test)]
@@ -1984,14 +1988,14 @@ impl Browser {
             }
             // [re:271b80]: Slice opens the slicer on the file, Preview
             // also plays it; Auto load loads it, then Preview plays it.
-            e if dreist_engine::audio::is_supported(e) && self.slices(&en) => {
+            _ if is_sample(&en.path) && self.slices(&en) => {
                 if self.preview_mode {
                     self.preview(&en.path, out);
                 }
                 self.slice_request = Some(en.path);
             }
-            e if dreist_engine::audio::is_supported(e) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
-            e if dreist_engine::audio::is_supported(e) => {
+            _ if is_sample(&en.path) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
+            _ if is_sample(&en.path) => {
                 load_sample_into_doc(model, &en.path);
                 out.push(model.rebuild_command());
                 if self.preview_mode {

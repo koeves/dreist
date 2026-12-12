@@ -1059,6 +1059,66 @@ fn slicer_follows_browser_presses() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #244: the browser's Auto load, Slice and Preview act on a REX
+/// loop as on an audio file: Auto load puts it on the pad (as its
+/// ".truncated" composite), Slice opens the slicer on its own slice points
+/// (where the REX library and the factory loop are installed). Each frame
+/// checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_buttons_act_on_rex_loops() {
+    use dreist_gui::app::MouseButton;
+    let (dir, _) = samples("rex-press");
+    let home = std::env::var("HOME").unwrap_or_default();
+    let factory = std::path::PathBuf::from(home).join(dreist_formats::legacy::LITE_FACTORY).join("Loops/Breaks/130 Whitekit 03 KS.rx2");
+    let real = factory.exists() && dreist_engine::rex::load(&factory).is_some();
+    let rex = dir.join("a loop.rx2");
+    if real {
+        std::fs::copy(&factory, &rex).unwrap();
+    } else {
+        std::fs::write(&rex, b"not decodable here").unwrap();
+    }
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let row = d.s.ed.browser.as_ref().unwrap().entry_paths().iter().position(|p| *p == rex).expect("the REX row");
+    let page = d.s.ed.browser.as_ref().unwrap().page().to_vec();
+    let button = |d: &mut Driver<Hosted>, name: &str| [page.clone(), d.app().ctrl(&page).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"))].concat();
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    let press = |d: &mut Driver<Hosted>, row: usize| {
+        d.step(format!("press row {row}"));
+        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
+        d.settle(10);
+    };
+    let auto = button(&mut d, "AutoAllocateButton");
+    d.step("Auto load on");
+    d.click(&auto);
+    press(&mut d, row);
+    let (e, p, l) = (d.s.ed.model.engine, d.s.ed.model.pad[0], d.s.ed.model.layer[0]);
+    let name = d.s.ed.model.layer_node(e, p, l).and_then(|n| n.attr("AudioFileName")).unwrap_or_default().to_string();
+    assert!(name.ends_with("a loop.rx2.truncated"), "Auto load puts the loop on the pad: {name:?}");
+    d.step("Auto load off");
+    d.click(&auto);
+    if real {
+        let slice = button(&mut d, "SliceModeButton");
+        d.step("Slice on");
+        d.click(&slice);
+        press(&mut d, (row + 1) % 2);
+        press(&mut d, row);
+        d.settle(30);
+        assert!(d.s.ed.slicer.open, "Slice opens the slicer on the loop");
+        assert_eq!(d.s.ed.slicer.file.as_deref(), Some(rex.as_path()));
+        assert_eq!(d.s.ed.slicer.slices.len(), 14, "with the loop's own slices");
+    }
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The song page: headers show the engine names and follow a rename,
 /// sectioned parts (bottom strip and grip) and narrow ones repaint cleanly
 /// while selected and moved, each frame checked.
