@@ -894,6 +894,48 @@ fn slicer_stereo_lanes_repaint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #250: the slicer's waveform stands out from its backdrop as the
+/// layer's wave display does: the wave in colLine on the colFill →
+/// colAltFill gradient.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_wave_has_contrast() {
+    let (dir, _) = samples("wave-contrast");
+    let f = dir.join("square.wav");
+    let v: Vec<f32> = (0..44100).map(|i| if (i / 50) % 2 == 0 { 0.9 } else { -0.9 }).collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer");
+    assert!(d.s.ed.open_slicer(&f));
+    slide_slicer_in(&mut d);
+    let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+    let wave = [ov.clone(), d.app().ctrl(&ov).and_then(|c| by_overload(c, "SliceWaveEditor", &mut Vec::new())).expect("wave")].concat();
+    let r = d.app().abs_rect(&wave);
+    let img = d.s.ed.render_frame(1.0).clone();
+    let px = |x: i32, y: i32| {
+        let c = img.pixel(x as u32, y as u32).unwrap();
+        (c.red(), c.green(), c.blue())
+    };
+    let lum = |(r, g, b): (u8, u8, u8)| {
+        let f = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    };
+    // Left lane: the wave fills most of it; its middle row is wave, a row
+    // just under the timeline strip is backdrop.
+    let top = r.y + crate::timeline::WAVE_TOP as i32;
+    let lane = (r.y + r.h - top) / 2;
+    let x = r.x + r.w / 3;
+    let (wave_px, back_px) = (px(x, top + lane / 2), px(x, top + 1));
+    let (a, b) = (lum(wave_px), lum(back_px));
+    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    assert!(ratio > 2.5, "wave {wave_px:?} on {back_px:?}: contrast {ratio:.2}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The mouse wheel over the slicer's waveform zooms in and out about the
 /// pointer, and with Shift scrolls the view, as the original's wave
 /// display does. Each frame checked.
