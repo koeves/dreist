@@ -1120,6 +1120,51 @@ fn browser_buttons_act_on_rex_loops() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #247: with Auto load off and Preview on, a press on a file plays
+/// it and a double click loads it into the pad's current layer; with Alt,
+/// into the pad's first free layer. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_double_click_loads_the_file() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("double-click");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+        b.set_preview_mode(true);
+    }
+    d.s.ed.sync();
+    d.frame();
+    let rows = d.s.ed.browser.as_ref().unwrap().entry_paths();
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    let at = |row: usize| (r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32);
+    let (e, p) = (d.s.ed.model.engine, d.s.ed.model.pad[0]);
+    let file = |d: &mut Driver<Hosted>, l: usize| d.s.ed.model.layer_node(e, p, l).and_then(|n| n.attr("AudioFileName")).unwrap_or_default().to_string();
+    let (x, y) = at(1);
+    d.step("press row 1");
+    d.click_at(x, y, MouseButton::Left);
+    d.settle(4);
+    assert_eq!(file(&mut d, 0), "", "a press only previews");
+    d.step("double click row 1");
+    d.click_at(x, y, MouseButton::Left);
+    d.settle(4);
+    assert_eq!(file(&mut d, 0), rows[1].to_string_lossy(), "the double click loads it");
+    let (x, y) = at(2);
+    d.step("Alt double click row 2");
+    d.click_at(x, y, MouseButton::Left);
+    d.app().mods.alt = true;
+    d.click_at(x, y, MouseButton::Left);
+    d.app().mods.alt = false;
+    d.settle(4);
+    assert_eq!(file(&mut d, 0), rows[1].to_string_lossy(), "Alt keeps the current layer");
+    assert_eq!(file(&mut d, 1), rows[2].to_string_lossy(), "and fills the first free one");
+    let _ = files;
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The song page: headers show the engine names and follow a rename,
 /// sectioned parts (bottom strip and grip) and narrow ones repaint cleanly
 /// while selected and moved, each frame checked.

@@ -1950,6 +1950,14 @@ impl Browser {
     }
 
     fn open(&mut self, i: usize, model: &mut Model, out: &mut Vec<Command>) -> bool {
+        self.open_as(i, model, out, None)
+    }
+
+    /// `open`; `chosen` (a double click on the file, with Alt held or not)
+    /// loads an audio file into the pad even where a press only previews
+    /// it: the current layer, or with Alt the pad's first free layer
+    /// (Dreist #247, the original's manual "Browser").
+    fn open_as(&mut self, i: usize, model: &mut Model, out: &mut Vec<Command>, chosen: Option<bool>) -> bool {
         let Some(en) = self.entries.get(i).cloned() else { return false };
         if en.dir {
             self.go(en.path, true);
@@ -1994,9 +2002,15 @@ impl Browser {
                 }
                 self.slice_request = Some(en.path);
             }
-            _ if is_sample(&en.path) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
+            _ if is_sample(&en.path) && self.preview_mode && !self.auto_load && chosen.is_none() => self.preview(&en.path, out),
             _ if is_sample(&en.path) => {
-                load_sample_into_doc(model, &en.path);
+                let e = model.engine;
+                let (p, l) = (model.pad[e], model.layer[e]);
+                let l = if chosen == Some(true) { (0..crate::model::LAYERS).find(|&k| !model.layer(e, p, k).valid) } else { Some(l) };
+                let Some(l) = l else { return false };
+                if !load_sample_into_layer(model, e, p, l, &en.path) {
+                    return false;
+                }
                 out.push(model.rebuild_command());
                 if self.preview_mode {
                     self.preview(&en.path, out);
@@ -2165,7 +2179,9 @@ impl Browser {
             UiEvent::Mouse { path, overload, kind: MouseKind::Up, x, y } if overload == "BrowserFileList" => {
                 let inside = app.ctrl(path).is_some_and(|c| *x >= 0.0 && *y >= 0.0 && *x < c.rect.w as f32 && *y < c.rect.h as f32);
                 if let Some(i) = self.pending_open.take().filter(|_| inside) {
-                    return self.open(i, model, out);
+                    // A second click on a file chooses it.
+                    let chosen = self.entries.get(i).is_some_and(|en| !en.dir).then_some(app.mods.alt);
+                    return self.open_as(i, model, out, chosen);
                 }
                 if let Some(i) = self.collapse.take() {
                     self.multi.clear();
