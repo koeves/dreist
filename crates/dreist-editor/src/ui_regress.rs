@@ -1063,7 +1063,7 @@ fn slicer_follows_browser_presses() {
 /// loop as on an audio file: Auto load puts it on the pad (as its
 /// ".truncated" composite), Slice opens the slicer on its own slice points
 /// (where the REX library and the factory loop are installed). Each frame
-/// checked.
+/// checked. The loop's slices come in locked.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn browser_buttons_act_on_rex_loops() {
@@ -1114,6 +1114,7 @@ fn browser_buttons_act_on_rex_loops() {
         assert!(d.s.ed.slicer.open, "Slice opens the slicer on the loop");
         assert_eq!(d.s.ed.slicer.file.as_deref(), Some(rex.as_path()));
         assert_eq!(d.s.ed.slicer.slices.len(), 14, "with the loop's own slices");
+        assert!(d.s.ed.slicer.slices.iter().all(|s| s.locked), "locked");
     }
     d.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);

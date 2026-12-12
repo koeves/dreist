@@ -286,7 +286,9 @@ impl Slicer {
         let mut analysis = match &rex_c {
             Some(c) => {
                 let mut a = SliceFile::new(n as u32);
-                a.slices = c.slices.iter().map(|&p| SlicePoint::manual(p as u32, false)).collect();
+                // The loop's own points come in locked (Dreist #244: the
+                // original shows them padlocked); they can still be moved.
+                a.slices = c.slices.iter().map(|&p| SlicePoint::manual(p as u32, true)).collect();
                 a.bpm = c.tempo;
                 a.bars = c.bars;
                 a
