@@ -525,7 +525,7 @@ impl Slicer {
         let (w, h) = app.ctrl(path).map(|c| (c.rect.w as f32, c.rect.h as f32))?;
         let (tx, tw) = self.zoom_thumb(w);
         let view = (tx / w.max(1.0), tw / w.max(1.0));
-        Some(if crate::zoomslider::over_edge(view, w, h, x, y) { dreist_gui::cursor::Cursor::LeftRight } else { dreist_gui::cursor::Cursor::Arrow })
+        Some(if crate::zoomslider::over_edge_within(view, w, h, x, y, crate::zoomslider::DISC_GRAB) { dreist_gui::cursor::Cursor::LeftRight } else { dreist_gui::cursor::Cursor::Arrow })
     }
 
     fn mine(&self, path: &[usize]) -> bool {
@@ -1026,15 +1026,16 @@ impl Slicer {
                 let Some((tw, h)) = app.ctrl(path).map(|c| (c.rect.w as f32, c.rect.h as f32)) else { return false };
                 let (mut tx, mut thw) = self.zoom_thumb(tw);
                 match kind {
-                    // Left press [re:89f320]: within 2 px of an edge
-                    // resizes, inside the thumb moves it.
+                    // Left press [re:89f320]: on an edge's disc
+                    // (`DISC_GRAB`, Dreist #251) resizes, inside the thumb
+                    // moves it.
                     MouseKind::Down => {
                         let inside_y = *y >= 0.0 && *y < h;
                         let mode = if !inside_y {
                             None
-                        } else if (*x - tx).abs() < 2.0 {
+                        } else if (*x - tx).abs() < crate::zoomslider::DISC_GRAB {
                             Some(2)
-                        } else if (*x - (tx + thw)).abs() < 2.0 {
+                        } else if (*x - (tx + thw)).abs() < crate::zoomslider::DISC_GRAB {
                             Some(3)
                         } else if *x >= tx && *x < tx + thw {
                             Some(1)

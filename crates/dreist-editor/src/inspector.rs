@@ -361,7 +361,7 @@ impl Inspector {
         let (w, h) = app.ctrl(path).map(|c| (c.rect.w as f32, c.rect.h as f32))?;
         match overload {
             "WaveDisplayZoomSlider" if app.ctrl(path).is_some_and(|c| c.attr("layerZoom").is_some()) => {
-                Some(if crate::zoomslider::over_edge(self.view, w, h, x, y) { Cursor::LeftRight } else { Cursor::Arrow })
+                Some(if crate::zoomslider::over_edge_within(self.view, w, h, x, y, crate::zoomslider::DISC_GRAB) { Cursor::LeftRight } else { Cursor::Arrow })
             }
             "LayerWaveDisplay" => {
                 let e = model.engine;
@@ -867,7 +867,7 @@ impl Inspector {
                 let min = self.layer_frames(model).map(|(_, n)| (64.0 / self.layer_rate(model).map_or(n as f32, |r| self.span(model, n, r)).max(1.0)).min(1.0)).unwrap_or(1.0);
                 match kind {
                     dreist_gui::app::MouseKind::Down => {
-                        self.zoom_drag = crate::zoomslider::hit(self.view, tw, h, *x, *y).map(|m| (m, *x));
+                        self.zoom_drag = crate::zoomslider::hit_within(self.view, tw, h, *x, *y, crate::zoomslider::DISC_GRAB).map(|m| (m, *x));
                         self.zoom_drag.is_some()
                     }
                     dreist_gui::app::MouseKind::Drag => {
