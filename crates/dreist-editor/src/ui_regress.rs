@@ -975,6 +975,39 @@ fn run_configs(name: &str, configs: &[Config]) {
     }
 }
 
+/// [re:108df2]: the global mixer's engine faders show the live mark at
+/// 0 dB whatever the fader's value, as the original does; the aux and
+/// master faders (plain sliders) have none. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn global_mixer_engine_faders_show_the_live_mark() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the global mixer");
+    d.s.ed.model.editor_tab = 5;
+    d.s.ed.sync();
+    d.frame();
+    fn faders(c: &Ctrl, out: &mut Vec<(String, bool)>) {
+        if !c.visible {
+            return;
+        }
+        if c.name == "GainSlider" {
+            let at_unity = c.attr("modPosition").and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| (v - dreist_formats::params::UNITY_GAIN).abs() < 1e-6);
+            out.push((c.class.clone(), c.attr("liveMark") == Some("true") && at_unity));
+        }
+        for k in &c.children {
+            faders(k, out);
+        }
+    }
+    let mut all = Vec::new();
+    faders(&d.app().root, &mut all);
+    let engines = all.iter().filter(|(class, _)| class == "CtrlTransmodSlider").count();
+    assert_eq!(engines, 8, "{all:?}");
+    for (class, marked) in &all {
+        assert_eq!(*marked, class == "CtrlTransmodSlider", "{class}");
+    }
+    d.assert_clean();
+}
+
 /// The global mixer's engine and aux strips read "Master" when unrouted and
 /// their output menus start at Master; a pick routes the strip, each frame
 /// checked.
