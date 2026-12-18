@@ -112,6 +112,8 @@ pub struct SongPanel {
     quantize_mode: usize,
     /// Context menu actions and the right-click time.
     menu: Option<(Vec<MenuAction>, f64)>,
+    /// The menus a sub menu cascades from.
+    menu_levels: dreist_gui::menu::Cascade<(Vec<MenuAction>, f64)>,
     /// Insert marker (QN): paste position.
     marker: f64,
     /// Timeline drag: operation 13 loop start, 14 loop end, 15 move loop,
@@ -320,6 +322,7 @@ impl SongPanel {
             clipboard: Vec::new(),
             quantize_mode: 0,
             menu: None,
+            menu_levels: Default::default(),
             marker: 0.0,
             timeline: None,
             jumped: None,
@@ -910,7 +913,7 @@ impl SongPanel {
                 true
             }
             UiEvent::MenuSelected { index, .. } if self.menu.is_some() => {
-                let (actions, qn) = self.menu.take().unwrap();
+                let Some((actions, qn)) = self.menu_levels.pick(app, self.menu.take()) else { return false };
                 let a = actions.get(*index).copied().unwrap_or(MenuAction::None);
                 self.menu_action(app, model, a, qn, out)
             }
