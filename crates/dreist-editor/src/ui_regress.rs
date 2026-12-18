@@ -959,6 +959,42 @@ fn slicer_stereo_lanes_repaint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #251: the zoom strip's edge points under the slicer's waveform
+/// show the resize cursor and, dragged anywhere on their discs, zoom in
+/// from either end. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_zoom_edges_zoom_in() {
+    let (dir, _) = samples("edge-zoom");
+    let f = dir.join("ten seconds.wav");
+    let left: Vec<f32> = (0..441000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &left).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer");
+    assert!(d.s.ed.open_slicer(&f));
+    slide_slicer_in(&mut d);
+    let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+    let zs = [ov.clone(), d.app().ctrl(&ov).and_then(|c| by_overload(c, "WaveDisplayZoomSlider", &mut Vec::new())).expect("zoom strip")].concat();
+    let r = d.app().abs_rect(&zs);
+    let (x0, w, cy) = (r.x as f32, r.w as f32, r.y as f32 + r.h as f32 / 2.0);
+    assert_eq!(d.s.ed.slicer.view(), (0, 441000));
+    // The discs sit on the edges, half outside the strip: grab them by
+    // their visible halves, a few pixels in.
+    d.step("hover the right edge point");
+    d.move_to(x0 + w - 4.0, cy);
+    assert_eq!(d.app().cursor, dreist_gui::cursor::Cursor::LeftRight, "the disc shows the resize cursor");
+    d.step("drag the right edge point to the middle");
+    d.drag((x0 + w - 4.0, cy), (x0 + w / 2.0, cy), 6);
+    let (a, b) = d.s.ed.slicer.view();
+    assert!(a == 0 && b < 441000 * 6 / 10, "the right edge zooms in: {a}..{b}");
+    d.step("drag the left edge point a quarter in");
+    d.drag((x0 + 4.0, cy), (x0 + w / 4.0, cy), 6);
+    let (a2, b2) = d.s.ed.slicer.view();
+    assert!(a2 > 441000 / 5 && b2 == b, "the left edge zooms in: {a2}..{b2}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Dreist #250: the slicer's waveform stands out from its backdrop as the
 /// layer's wave display does: the wave in colLine on the colFill →
 /// colAltFill gradient.
