@@ -96,7 +96,7 @@ pub struct PatternPanel {
     band: Option<((usize, usize), (usize, usize))>,
     /// Copied steps relative to the top-left of the copied selection.
     clipboard: Vec<(usize, usize, dreist_engine::pattern::StepData)>,
-    /// Graph Options menu open (false = top level, true = Insert submenu).
+    /// Graph Options menu open (false = top level, true = Insert sub menu).
     graph_menu: Option<bool>,
     /// Copied lane values (graph menu Copy).
     lane_clip: Vec<f32>,
@@ -107,6 +107,12 @@ pub struct PatternPanel {
     /// Toolbar Options menu open: the actions of its items, or the Drag
     /// Edits lanes when the submenu / DragEdit popup is open.
     toolbar_menu: Option<Vec<ToolbarAction>>,
+    /// The menus a sub menu cascades from: lane, graph Options, step and
+    /// toolbar menu states.
+    lane_levels: dreist_gui::menu::Cascade<Vec<LaneItem>>,
+    graph_levels: dreist_gui::menu::Cascade<bool>,
+    event_levels: dreist_gui::menu::Cascade<EventMenu>,
+    toolbar_levels: dreist_gui::menu::Cascade<Vec<ToolbarAction>>,
     /// `dreist_formats::paths::skin_dir` (factory swing templates live
     /// beside it).
     pub(crate) resources: std::path::PathBuf,
@@ -195,6 +201,7 @@ enum EventAction {
 
 /// An open step context menu: its grid, the clicked track and step, and
 /// the actions of its items.
+#[derive(Clone)]
 struct EventMenu {
     anchor: Vec<usize>,
     track: usize,
@@ -863,6 +870,10 @@ impl PatternPanel {
             event_menu: None,
             sel_drag: None,
             toolbar_menu: None,
+            lane_levels: Default::default(),
+            graph_levels: Default::default(),
+            event_levels: Default::default(),
+            toolbar_levels: Default::default(),
             resources: dreist_formats::paths::skin_dir(),
             swing_menu: None,
             groove: None,
@@ -1424,17 +1435,17 @@ impl PatternPanel {
                 true
             }
             UiEvent::MenuSelected { anchor, index, .. } if self.event_menu.as_ref().is_some_and(|m| &m.anchor == anchor) => {
-                let m = self.event_menu.take().unwrap();
+                let Some(m) = self.event_levels.pick(app, self.event_menu.take()) else { return false };
                 let Some(&a) = m.actions.get(*index) else { return false };
                 self.event_action(app, model, m, a, out)
             }
             UiEvent::MenuSelected { anchor, index, .. } if self.toolbar_menu.is_some() => {
-                let actions = self.toolbar_menu.take().unwrap();
+                let Some(actions) = self.toolbar_levels.pick(app, self.toolbar_menu.take()) else { return false };
                 let Some(&a) = actions.get(*index) else { return false };
                 self.toolbar_action(app, model, anchor, a, out)
             }
             UiEvent::MenuSelected { anchor, index, .. } if self.graph_menu.is_some() => {
-                let insert = self.graph_menu.take().unwrap();
+                let insert = self.graph_levels.pick(app, self.graph_menu.take()).unwrap_or(false);
                 let (track, lane, start) = self.graph_target.unwrap_or((model.pad[e], model.pattern_view[e].lane, 0));
                 let pat = model.pattern(e, cur as usize);
                 let n = pat.steps as usize;
@@ -1481,12 +1492,8 @@ impl PatternPanel {
                     12 => {
                         self.graph_menu = Some(true);
                         let items = INSERTABLE.iter().map(|s| s.to_string()).collect();
-                        // From a graph row's menu: at the pointer, as that one.
-                        if self.graph_target.is_some() {
-                            app.open_menu_at_pointer(anchor, items, None);
-                        } else {
-                            app.open_menu(anchor, items, None);
-                        }
+                        // [re:4c1d6e]: beside the Insert item.
+                        app.open_menu(anchor, items, None);
                         return false;
                     }
                     _ => {}
@@ -1495,7 +1502,7 @@ impl PatternPanel {
                 true
             }
             UiEvent::MenuSelected { anchor, name, index } if name == "GraphCombo" => {
-                let sub = match std::mem::take(&mut self.lane_menu).get(*index).copied() {
+                let sub = match self.lane_levels.pick(app, Some(std::mem::take(&mut self.lane_menu))).unwrap_or_default().get(*index).copied() {
                     Some(LaneItem::Lane(l)) => {
                         model.pattern_view[e].lane = l;
                         None
