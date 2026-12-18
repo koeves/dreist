@@ -1079,16 +1079,7 @@ impl Inspector {
         let s = r.styles;
         let (w, h) = (c.rect.w as f32, c.rect.h as f32);
         let purple = Colour::rgba(128, 0, 128, 255);
-        let top = s.colour(WAVE_STYLE, "colFill", purple);
-        let mid = s.colour(WAVE_STYLE, "colAltFill", purple);
-        // Vertical gradient top → middle → bottom, drawn as bands.
-        let bands = (h as usize).max(1);
-        for i in 0..bands {
-            let t = i as f32 / (bands - 1).max(1) as f32;
-            let k = 1.0 - (t - 0.5).abs() * 2.0;
-            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
-            p.fill_rect(RectF::new(0.0, i as f32, w, 1.0), Colour::rgba(mix(top.r, mid.r), mix(top.g, mid.g), mix(top.b, mid.b), 255));
-        }
+        wave_backdrop(s, p, w, h);
         let e = model.engine;
         let (pad, l) = (model.pad[e], model.layer[e]);
         if let Some(sm) = &model.sampling {
@@ -1642,6 +1633,21 @@ fn draw_sampling(sm: &crate::model::Sampling, r: &Renderer, p: &mut Painter, w: 
     }
     for (x, col) in [(0.0, "colStartMarker"), (w - 1.0, "colEndMarker")] {
         p.fill_rect(RectF::new((x - 1.0f32).max(0.0), 0.0, 2.0, h), s.colour(WAVE_STYLE, col, purple));
+    }
+}
+
+/// [re:f38cd2]: a wave display's backdrop, the vertical gradient colFill →
+/// colAltFill (at the middle) → colFill, drawn as bands.
+pub(crate) fn wave_backdrop(s: &dreist_gui::style::StyleSheet, p: &mut Painter, w: f32, h: f32) {
+    let purple = Colour::rgba(128, 0, 128, 255);
+    let top = s.colour(WAVE_STYLE, "colFill", purple);
+    let mid = s.colour(WAVE_STYLE, "colAltFill", purple);
+    let bands = (h as usize).max(1);
+    for i in 0..bands {
+        let t = i as f32 / (bands - 1).max(1) as f32;
+        let k = 1.0 - (t - 0.5).abs() * 2.0;
+        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        p.fill_rect(RectF::new(0.0, i as f32, w, 1.0), Colour::rgba(mix(top.r, mid.r), mix(top.g, mid.g), mix(top.b, mid.b), 255));
     }
 }
 
