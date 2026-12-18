@@ -282,6 +282,40 @@ fn disabled_controls_follow_the_layer() {
     d.assert_clean();
 }
 
+/// Dreist #248: the Playback and Choke menus take the first pick and show
+/// it, on the new document's untouched layer and on a pad that just got
+/// its sample, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn playback_and_choke_menus_take_the_first_pick() {
+    let (dir, files) = samples("play-mode");
+    let Some(mut d) = driver(1.0) else { return };
+    d.frame();
+    let picks = |d: &mut Driver<Hosted>, list: &[(&str, &str)]| {
+        for (menu, label) in list {
+            let path = d.s.ed.app.root.path_of(menu).unwrap();
+            d.step(format!("pick {label} in {menu}"));
+            d.click(&path);
+            pick(d, label);
+            d.settle(2);
+            assert_eq!(d.app().ctrl(&path).unwrap().text, *label, "{menu} shows the pick");
+        }
+    };
+    picks(&mut d, &[("PlayMode", "Looping"), ("Choke", "Engine group 2")]);
+    let (e, p, l) = (d.s.ed.model.engine, d.s.ed.model.pad[0], d.s.ed.model.layer[0]);
+    let n = d.s.ed.model.layer_node(e, p, l).expect("the layer");
+    assert_eq!(n.attr("PlaybackMode").map(dreist_dsp::voice::PlaybackMode::canonical), Some("Looping"));
+    assert_eq!(n.attr("CutMode"), Some("Engine group 2"));
+    let pad = d.app().root.path_of("PadsMatrix").map(|m| [m, vec![1]].concat()).expect("pads");
+    let (x, y) = d.centre(&pad);
+    d.step("drop a sample on pad 2");
+    d.drop_files(x, y, vec![files[0].clone()]);
+    d.settle(4);
+    picks(&mut d, &[("PlayMode", "Gated"), ("Choke", "Self")]);
+    let _ = std::fs::remove_dir_all(dir);
+    d.assert_clean();
+}
+
 /// Dreist #186: dragging a Layer Mixer pan knob turns the knob (each
 /// frame checked), and the knob shows the layer's stored pan.
 #[test]
