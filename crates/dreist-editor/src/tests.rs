@@ -3994,6 +3994,7 @@ fn rex_loops_slice_with_their_own_points_and_load_truncated_on_pads() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     assert!(ed.slicer.start(&ed.model, &f));
     assert_eq!(ed.slicer.slices.len(), 14);
+    assert!(ed.slicer.slices.iter().all(|s| s.locked));
     // On a pad the layer refers to the ".truncated" composite.
     assert!(browser::load_sample_into_layer(&mut ed.model, 0, 0, 0, &f));
     let name = ed.model.layer_node(0, 0, 0).and_then(|n| n.attr("AudioFileName")).unwrap().to_string();
