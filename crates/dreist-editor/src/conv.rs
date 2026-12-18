@@ -257,6 +257,10 @@ mod tests {
         assert_eq!(Conv::Depth.value(0.5), "+00");
         assert_eq!(Conv::Decibels.value(0.0), "-∞");
         assert_eq!(Conv::Decibels.named("Gain", 1.0), "Gain: 6.00 dB");
+        // [re:a51561] 2v³: the original's global fader tooltip reads
+        // -14.37 dB at a stored 0.4572, 0 dB at ∛0.5.
+        assert_eq!(Conv::Decibels.named("Gain", 0.4572), "Gain: -14.37 dB");
+        assert_eq!(Conv::Decibels.value(dreist_formats::params::UNITY_GAIN), "0.00");
         assert_eq!(Conv::OnOff.named("Reverse", 1.0), "Reverse: On ");
         assert_eq!(Conv::Cutoff.named("Filter Cutoff", 0.5), "Filter Cutoff: 440 Hz");
         assert_eq!(Conv::Cutoff.text(1.0), "28.16 KHz");

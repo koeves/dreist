@@ -286,7 +286,9 @@ impl Slicer {
         let mut analysis = match &rex_c {
             Some(c) => {
                 let mut a = SliceFile::new(n as u32);
-                a.slices = c.slices.iter().map(|&p| SlicePoint::manual(p as u32, false)).collect();
+                // The loop's own points come in locked (Dreist #244: the
+                // original shows them padlocked); they can still be moved.
+                a.slices = c.slices.iter().map(|&p| SlicePoint::manual(p as u32, true)).collect();
                 a.bpm = c.tempo;
                 a.bars = c.bars;
                 a
@@ -1217,9 +1219,10 @@ impl Slicer {
                 }
             }
             "SliceWaveEditor" => {
-                let back = s.colour("WaveDisplayStyle", "colFill", Colour::rgba(210, 216, 222, 255));
-                let wave = s.colour("WaveDisplayStyle", "colAltFill", Colour::rgba(80, 88, 96, 255));
-                p.fill_rect(RectF::new(0.0, 0.0, w, h), back);
+                // As the layer's wave display (Dreist #250): the gradient
+                // backdrop and the waveform in colLine.
+                let wave = s.colour("WaveDisplayStyle", "colLine", Colour::rgba(80, 88, 96, 255));
+                crate::inspector::wave_backdrop(s, p, w, h);
                 let Some(a) = &self.audio else { return true };
                 let (v0, v1) = self.view;
                 let top = crate::timeline::WAVE_TOP;
