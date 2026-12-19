@@ -364,6 +364,11 @@ pub struct Browser {
     menu_entry: Option<usize>,
     /// Actions of the open file list menu.
     menu: Vec<FileAction>,
+    /// The menus a sub menu cascades from: file list, source list and
+    /// header Options menu states.
+    menu_levels: dreist_gui::menu::Cascade<Vec<FileAction>>,
+    source_levels: dreist_gui::menu::Cascade<(usize, Vec<SourceAction>)>,
+    header_levels: dreist_gui::menu::Cascade<u8>,
     /// Header Options menu open ([re:5eecea]): 1 the
     /// menu, 2 its Preview output submenu.
     header_menu: u8,
@@ -469,6 +474,12 @@ enum FileAction {
 
 /// [re:5e37a7]: a [re:233db2] file
 /// ("No slice") in a folder stops browser slicing there.
+/// A sample the browser previews, slices and loads: an audio file or a
+/// REX loop (decoded through the REX library, [re:c0f57c]).
+fn is_sample(path: &Path) -> bool {
+    path.extension().is_some_and(|e| dreist_engine::audio::is_supported(&e.to_string_lossy())) || dreist_engine::rex::is_rex(path)
+}
+
 pub fn slicing_allowed(dir: &Path) -> bool {
     !dir.join(dreist_formats::legacy::NOSLICE_FILE).exists()
 }
@@ -1105,6 +1116,9 @@ impl Browser {
             menu_entry: None,
             menu: Vec::new(),
             header_menu: 0,
+            menu_levels: Default::default(),
+            source_levels: Default::default(),
+            header_levels: Default::default(),
             pane: Default::default(),
             source_menu: None,
             renaming: None,
@@ -1842,16 +1856,14 @@ impl Browser {
     /// Whether the slicer takes this entry (Slice on, an audio file in a
     /// folder that allows slicing).
     fn slices(&self, en: &Entry) -> bool {
-        let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && self.slice_mode && dreist_engine::audio::is_supported(&ext) && en.path.parent().is_none_or(slicing_allowed)
+        !en.dir && self.slice_mode && is_sample(&en.path) && en.path.parent().is_none_or(slicing_allowed)
     }
 
     /// Whether a press on this file acts on it ([re:29be50]): it loads
     /// (Auto load, or Slice where the slicer takes it) or previews (Preview,
     /// an audio file).
     fn acts_on_press(&self, en: &Entry) -> bool {
-        let ext = en.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        !en.dir && (self.auto_load || self.slices(en) || self.preview_mode && dreist_engine::audio::is_supported(&ext))
+        !en.dir && (self.auto_load || self.slices(en) || self.preview_mode && is_sample(&en.path))
     }
 
     #[cfg(test)]
@@ -1946,6 +1958,14 @@ impl Browser {
     }
 
     fn open(&mut self, i: usize, model: &mut Model, out: &mut Vec<Command>) -> bool {
+        self.open_as(i, model, out, None)
+    }
+
+    /// `open`; `chosen` (a double click on the file, with Alt held or not)
+    /// loads an audio file into the pad even where a press only previews
+    /// it: the current layer, or with Alt the pad's first free layer
+    /// (Dreist #247, the original's manual "Browser").
+    fn open_as(&mut self, i: usize, model: &mut Model, out: &mut Vec<Command>, chosen: Option<bool>) -> bool {
         let Some(en) = self.entries.get(i).cloned() else { return false };
         if en.dir {
             self.go(en.path, true);
@@ -1984,15 +2004,21 @@ impl Browser {
             }
             // [re:271b80]: Slice opens the slicer on the file, Preview
             // also plays it; Auto load loads it, then Preview plays it.
-            e if dreist_engine::audio::is_supported(e) && self.slices(&en) => {
+            _ if is_sample(&en.path) && self.slices(&en) => {
                 if self.preview_mode {
                     self.preview(&en.path, out);
                 }
                 self.slice_request = Some(en.path);
             }
-            e if dreist_engine::audio::is_supported(e) && self.preview_mode && !self.auto_load => self.preview(&en.path, out),
-            e if dreist_engine::audio::is_supported(e) => {
-                load_sample_into_doc(model, &en.path);
+            _ if is_sample(&en.path) && self.preview_mode && !self.auto_load && chosen.is_none() => self.preview(&en.path, out),
+            _ if is_sample(&en.path) => {
+                let e = model.engine;
+                let (p, l) = (model.pad[e], model.layer[e]);
+                let l = if chosen == Some(true) { (0..crate::model::LAYERS).find(|&k| !model.layer(e, p, k).valid) } else { Some(l) };
+                let Some(l) = l else { return false };
+                if !load_sample_into_layer(model, e, p, l, &en.path) {
+                    return false;
+                }
                 out.push(model.rebuild_command());
                 if self.preview_mode {
                     self.preview(&en.path, out);
@@ -2076,7 +2102,7 @@ impl Browser {
                 true
             }
             UiEvent::MenuSelected { anchor, index, .. } if self.source_menu.is_some() && anchor.starts_with(&self.page) => {
-                let Some((i, actions)) = self.source_menu.take() else { return false };
+                let Some((i, actions)) = self.source_levels.pick(app, self.source_menu.take()) else { return false };
                 let a = actions.get(*index).copied().unwrap_or(SourceAction::None);
                 let anchor = anchor.clone();
                 self.source_action(app, &anchor, i, a)
@@ -2134,7 +2160,7 @@ impl Browser {
                 true
             }
             UiEvent::MenuSelected { anchor, index, .. } if anchor.starts_with(&self.page) && !self.menu.is_empty() => {
-                let a = std::mem::take(&mut self.menu).get(*index).copied().unwrap_or(FileAction::None);
+                let a = self.menu_levels.pick(app, Some(std::mem::take(&mut self.menu))).and_then(|m| m.get(*index).copied()).unwrap_or(FileAction::None);
                 let anchor = anchor.clone();
                 let r = self.file_action(app, &anchor, a, model, out);
                 if self.menu.is_empty() {
@@ -2161,7 +2187,9 @@ impl Browser {
             UiEvent::Mouse { path, overload, kind: MouseKind::Up, x, y } if overload == "BrowserFileList" => {
                 let inside = app.ctrl(path).is_some_and(|c| *x >= 0.0 && *y >= 0.0 && *x < c.rect.w as f32 && *y < c.rect.h as f32);
                 if let Some(i) = self.pending_open.take().filter(|_| inside) {
-                    return self.open(i, model, out);
+                    // A second click on a file chooses it.
+                    let chosen = self.entries.get(i).is_some_and(|en| !en.dir).then_some(app.mods.alt);
+                    return self.open_as(i, model, out, chosen);
                 }
                 if let Some(i) = self.collapse.take() {
                     self.multi.clear();
@@ -2230,14 +2258,13 @@ impl Browser {
                 true
             }
             // Header Options ([re:5eecea] [re:ea2f28]).
-            UiEvent::MenuSelected { index, .. } if self.header_menu == 2 => {
-                self.header_menu = 0;
-                self.preview_output = (*index + 1).min(32);
-                out.push(crate::command::msg(dreist_engine::binding::id::SET_PREVIEW_OUTPUT, &[], &[self.preview_output as f32]));
-                true
-            }
-            UiEvent::MenuSelected { index, .. } if self.header_menu == 1 => {
-                self.header_menu = 0;
+            UiEvent::MenuSelected { index, .. } if self.header_menu != 0 => {
+                let level = self.header_levels.pick(app, Some(std::mem::take(&mut self.header_menu)));
+                if level == Some(2) {
+                    self.preview_output = (*index + 1).min(32);
+                    out.push(crate::command::msg(dreist_engine::binding::id::SET_PREVIEW_OUTPUT, &[], &[self.preview_output as f32]));
+                    return true;
+                }
                 match *index {
                     0 => {
                         self.new_shortlist(Vec::new());

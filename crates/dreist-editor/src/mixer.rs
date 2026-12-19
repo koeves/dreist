@@ -494,7 +494,16 @@ impl Mixer {
                             k.style = title.to_string();
                         }
                     }
-                    "GainSlider" => k.value = gain,
+                    "GainSlider" => {
+                        k.value = gain;
+                        // [re:108df2]: the original's engine faders show
+                        // the live mark at the gain's default (0 dB), where
+                        // their live position stays.
+                        if matches!(ch, Channel::Engine(_)) {
+                            k.set_attr("liveMark", "true".to_string());
+                            k.set_attr("modPosition", dreist_formats::params::UNITY_GAIN.to_string());
+                        }
+                    }
                     "PanKnob" => k.value = pan,
                     // [re:ab799e] hides Pitch
                     // (disabled); the engine ([re:05d928]) and pad

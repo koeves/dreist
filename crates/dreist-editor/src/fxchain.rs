@@ -456,6 +456,8 @@ pub struct FxPanel {
     built: Option<(Target, Vec<(usize, usize)>)>,
     /// Open menu: the slot it acts on (None = add) and its item actions.
     menu: Option<(Option<usize>, Vec<Action>)>,
+    /// The menus a sub menu cascades from.
+    menu_levels: dreist_gui::menu::Cascade<(Option<usize>, Vec<Action>)>,
     resources: std::path::PathBuf,
     /// A save the editor should run (file dialog + write).
     pub save_request: Option<SaveRequest>,
@@ -493,6 +495,7 @@ impl FxPanel {
             fx_skins,
             built: None,
             menu: None,
+            menu_levels: Default::default(),
             resources: dreist_formats::paths::skin_dir(),
             save_request: None,
             chain_presets: Default::default(),
@@ -857,7 +860,7 @@ impl FxPanel {
     }
 
     /// The chain menu: Save preset, Clear chain, then the user and the
-    /// system presets (folders as submenus — the menu is tokenised on '/').
+    /// system presets (folders as sub menus; the menu is tokenised on '/').
     fn chain_menu(&self, current: Option<&str>) -> Vec<(String, Action)> {
         let mut v = vec![("Save preset".to_string(), Action::ChainSave), ("Clear chain".to_string(), Action::ChainClear)];
         let (u, sys) = chain_dirs(&self.resources);
@@ -1028,7 +1031,7 @@ impl FxPanel {
         let [e, p, l] = t.index();
         match ev {
             UiEvent::MenuSelected { anchor, index, .. } if anchor.starts_with(&self.host) => {
-                let Some((slot, actions)) = self.menu.take() else { return false };
+                let Some((slot, actions)) = self.menu_levels.pick(app, self.menu.take()) else { return false };
                 let Some(action) = actions.get(*index).cloned() else { return true };
                 if let Action::Option(param, value) = action {
                     let index = [e, p, l, slot.unwrap_or(0) as i32];
