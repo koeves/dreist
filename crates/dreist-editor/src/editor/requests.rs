@@ -23,6 +23,8 @@ pub(crate) enum Request {
     FileFind(filefind::Request),
     /// Export panel: choose the file and start the export job.
     ExportAudio,
+    /// Pattern menu › Export as audio: choose the file and render.
+    ExportPattern,
     /// Open a project or Guru preset.
     OpenProject(PathBuf),
 }
@@ -59,6 +61,9 @@ impl Editor {
         }
         if std::mem::take(&mut self.modals.export_requested) {
             out.push(Request::ExportAudio);
+        }
+        if std::mem::take(&mut self.patmenu.export) {
+            out.push(Request::ExportPattern);
         }
         // Project loads come through the outbox (the editor opens them).
         let mut i = from;
@@ -179,6 +184,25 @@ impl Editor {
                 } else {
                     self.modals.open = None;
                 }
+                true
+            }
+            // [re:6f2709]: stop playback, render the pattern with the
+            // export options, then show the file. The user picks the file.
+            Request::ExportPattern => {
+                let e = self.model.engine;
+                let (name, doc, options) = self.pattern_export(e, self.model.current_pattern(e));
+                let last = options::Options::load().string("LastPatternExport", "");
+                let start = if last.is_empty() { options::settings_dir().unwrap_or_default().join("Exports") } else { PathBuf::from(last) };
+                let _ = std::fs::create_dir_all(&start);
+                let Some(path) = self.dialog(crate::Dialog::ExportPattern { name, start }) else { return true };
+                let path = if path.extension().is_none() { path.with_extension("wav") } else { path };
+                if let (Some(dir), false) = (path.parent(), cfg!(test)) {
+                    let mut o = options::Options::load();
+                    o.set("LastPatternExport", dir.display());
+                    o.save();
+                }
+                self.outbox.push(Command::Play(false));
+                self.outbox.push(Command::ExportAudio { doc: Box::new(doc), samples: self.model.samples.clone(), path, options, reveal: true, status: None });
                 true
             }
             Request::OpenProject(path) => self.open_project(&path),
