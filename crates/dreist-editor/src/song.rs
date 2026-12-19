@@ -112,6 +112,8 @@ pub struct SongPanel {
     quantize_mode: usize,
     /// Context menu actions and the right-click time.
     menu: Option<(Vec<MenuAction>, f64)>,
+    /// The menus a sub menu cascades from.
+    menu_levels: dreist_gui::menu::Cascade<(Vec<MenuAction>, f64)>,
     /// Insert marker (QN): paste position.
     marker: f64,
     /// Timeline drag: operation 13 loop start, 14 loop end, 15 move loop,
@@ -320,6 +322,7 @@ impl SongPanel {
             clipboard: Vec::new(),
             quantize_mode: 0,
             menu: None,
+            menu_levels: Default::default(),
             marker: 0.0,
             timeline: None,
             jumped: None,
@@ -736,6 +739,23 @@ impl SongPanel {
         })
     }
 
+    /// Zoom (pixels per quarter note) and scroll (the first visible
+    /// quarter note).
+    #[cfg(test)]
+    pub(crate) fn view(&self) -> (f32, f32) {
+        (self.zoom, self.scroll)
+    }
+
+    /// Zooms by 2^`steps` (one wheel notch = one zoom button press;
+    /// trackpad deltas zoom smoothly), within the zoom buttons' range,
+    /// keeping the quarter note at `x` (body px) under the pointer.
+    fn zoom_at(&mut self, x: f32, steps: f32) {
+        let zoom = (self.zoom * 2f32.powf(steps.clamp(-1.0, 1.0))).clamp(0.25, 512.0);
+        let qn = x / self.zoom + self.scroll;
+        self.zoom = zoom;
+        self.scroll = (qn - x / zoom).max(0.0);
+    }
+
     pub fn handle(&mut self, app: &mut App, model: &mut Model, ev: &UiEvent, out: &mut Vec<Command>) -> bool {
         match ev {
             UiEvent::Mouse { path, overload, kind, x, y } if overload == "SongBody" => {
@@ -910,7 +930,7 @@ impl SongPanel {
                 true
             }
             UiEvent::MenuSelected { index, .. } if self.menu.is_some() => {
-                let (actions, qn) = self.menu.take().unwrap();
+                let Some((actions, qn)) = self.menu_levels.pick(app, self.menu.take()) else { return false };
                 let a = actions.get(*index).copied().unwrap_or(MenuAction::None);
                 self.menu_action(app, model, a, qn, out)
             }
@@ -926,6 +946,13 @@ impl SongPanel {
                 };
                 let at = self.selected.iter().next().map(|s| s.1 as f64 / 960.0).unwrap_or(0.0);
                 self.menu_action(app, model, a, at, out)
+            }
+            // Cmd (Ctrl on Windows and Linux, either on macOS) + wheel:
+            // zoom about the pointer, one wheel notch per zoom button step.
+            UiEvent::Wheel { path, overload, dy, .. } if overload == "SongBody" && (app.mods.cmd || app.mods.ctrl) => {
+                let x = app.mouse_pos().0 - app.abs_rect(path).x as f32;
+                self.zoom_at(x, *dy);
+                true
             }
             UiEvent::Wheel { overload, dy, .. } if overload == "SongBody" => {
                 self.scroll = (self.scroll - dy * 4.0).max(0.0);

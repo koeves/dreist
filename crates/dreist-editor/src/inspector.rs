@@ -361,7 +361,7 @@ impl Inspector {
         let (w, h) = app.ctrl(path).map(|c| (c.rect.w as f32, c.rect.h as f32))?;
         match overload {
             "WaveDisplayZoomSlider" if app.ctrl(path).is_some_and(|c| c.attr("layerZoom").is_some()) => {
-                Some(if crate::zoomslider::over_edge(self.view, w, h, x, y) { Cursor::LeftRight } else { Cursor::Arrow })
+                Some(if crate::zoomslider::over_edge_within(self.view, w, h, x, y, crate::zoomslider::DISC_GRAB) { Cursor::LeftRight } else { Cursor::Arrow })
             }
             "LayerWaveDisplay" => {
                 let e = model.engine;
@@ -867,7 +867,7 @@ impl Inspector {
                 let min = self.layer_frames(model).map(|(_, n)| (64.0 / self.layer_rate(model).map_or(n as f32, |r| self.span(model, n, r)).max(1.0)).min(1.0)).unwrap_or(1.0);
                 match kind {
                     dreist_gui::app::MouseKind::Down => {
-                        self.zoom_drag = crate::zoomslider::hit(self.view, tw, h, *x, *y).map(|m| (m, *x));
+                        self.zoom_drag = crate::zoomslider::hit_within(self.view, tw, h, *x, *y, crate::zoomslider::DISC_GRAB).map(|m| (m, *x));
                         self.zoom_drag.is_some()
                     }
                     dreist_gui::app::MouseKind::Drag => {
@@ -1079,16 +1079,7 @@ impl Inspector {
         let s = r.styles;
         let (w, h) = (c.rect.w as f32, c.rect.h as f32);
         let purple = Colour::rgba(128, 0, 128, 255);
-        let top = s.colour(WAVE_STYLE, "colFill", purple);
-        let mid = s.colour(WAVE_STYLE, "colAltFill", purple);
-        // Vertical gradient top → middle → bottom, drawn as bands.
-        let bands = (h as usize).max(1);
-        for i in 0..bands {
-            let t = i as f32 / (bands - 1).max(1) as f32;
-            let k = 1.0 - (t - 0.5).abs() * 2.0;
-            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
-            p.fill_rect(RectF::new(0.0, i as f32, w, 1.0), Colour::rgba(mix(top.r, mid.r), mix(top.g, mid.g), mix(top.b, mid.b), 255));
-        }
+        wave_backdrop(s, p, w, h);
         let e = model.engine;
         let (pad, l) = (model.pad[e], model.layer[e]);
         if let Some(sm) = &model.sampling {
@@ -1642,6 +1633,21 @@ fn draw_sampling(sm: &crate::model::Sampling, r: &Renderer, p: &mut Painter, w: 
     }
     for (x, col) in [(0.0, "colStartMarker"), (w - 1.0, "colEndMarker")] {
         p.fill_rect(RectF::new((x - 1.0f32).max(0.0), 0.0, 2.0, h), s.colour(WAVE_STYLE, col, purple));
+    }
+}
+
+/// [re:f38cd2]: a wave display's backdrop, the vertical gradient colFill →
+/// colAltFill (at the middle) → colFill, drawn as bands.
+pub(crate) fn wave_backdrop(s: &dreist_gui::style::StyleSheet, p: &mut Painter, w: f32, h: f32) {
+    let purple = Colour::rgba(128, 0, 128, 255);
+    let top = s.colour(WAVE_STYLE, "colFill", purple);
+    let mid = s.colour(WAVE_STYLE, "colAltFill", purple);
+    let bands = (h as usize).max(1);
+    for i in 0..bands {
+        let t = i as f32 / (bands - 1).max(1) as f32;
+        let k = 1.0 - (t - 0.5).abs() * 2.0;
+        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        p.fill_rect(RectF::new(0.0, i as f32, w, 1.0), Colour::rgba(mix(top.r, mid.r), mix(top.g, mid.g), mix(top.b, mid.b), 255));
     }
 }
 

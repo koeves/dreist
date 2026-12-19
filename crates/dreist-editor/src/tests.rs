@@ -148,13 +148,14 @@ fn grid_multi_tool_draws_erases_and_chains() {
             ed.handle(&ev);
         }
     };
-    // Clear track 0, then a left click turns step 0 on; another left
+    // Clear the top row's track, then a left click turns step 0 on; another left
     // click leaves it on (no toggle); a right click turns it off.
+    let t = lay.track(0);
     for st in 0..16 {
         ed.handle(&UiEvent::Mouse { path: gp.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::RightDown, x: lay.step_x(st) + 1.0, y: lay.row_y(0) + 1.0 });
         ed.handle(&UiEvent::Mouse { path: gp.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::Up, x: lay.step_x(st) + 1.0, y: lay.row_y(0) + 1.0 });
     }
-    let on = |ed: &Editor, k: usize| ed.model.pattern(e, pat).tracks[0].steps[k].on;
+    let on = |ed: &Editor, k: usize| ed.model.pattern(e, pat).tracks[t].steps[k].on;
     assert!(!on(&ed, 0));
     let (x, y) = at(0, 0);
     {
@@ -189,12 +190,12 @@ fn grid_multi_tool_draws_erases_and_chains() {
     }
     assert!(!on(&ed, 0));
     // A gated pad: dragging from step 2 to step 5 makes one tied chain.
-    let l0 = ed.model.pad_mut(e, 0).child_mut_or_insert("Layer", "Layer0");
+    let l0 = ed.model.pad_mut(e, t).child_mut_or_insert("Layer", "Layer0");
     l0.set("PlaybackMode", "Gated");
     if l0.attr("AudioFileName").is_none_or(|f| f.is_empty()) {
         l0.set("AudioFileName", "x.wav");
     }
-    assert!(!ed.model.pad_one_shot(e, 0));
+    assert!(!ed.model.pad_one_shot(e, t));
     let (x2, y2) = at(2, 0);
     let (x5, _) = at(5, 0);
     {
@@ -214,7 +215,7 @@ fn grid_multi_tool_draws_erases_and_chains() {
         let evs = ed.app.mouse_up(MouseButton::Left);
         send(&mut ed, evs);
     }
-    let t = &ed.model.pattern(e, pat).tracks[0];
+    let t = &ed.model.pattern(e, pat).tracks[t];
     assert!((2..=5).all(|k| t.steps[k].on), "{:?}", (0..8).map(|k| t.steps[k].on).collect::<Vec<_>>());
     assert!(!t.steps[2].tied() && (3..=5).all(|k| t.steps[k].tied()));
     // The hover cursor over the chain's end.
@@ -1131,23 +1132,58 @@ fn multitrack_automation_lanes() {
     let add = ed.app.ctrl(&[rows.clone(), vec![a]].concat()).unwrap().children.iter().position(|c| c.name == "AddButton").unwrap();
     ed.handle(&UiEvent::Clicked { path: [rows.clone(), vec![a, add]].concat(), name: "AddButton".into(), id: 0, on: false });
     assert_eq!(autos(&ed), 2);
-    // Draw on the first lane row: track 0's velocity lane.
+    // Draw on the top row's velocity lane.
     let grid = ed.app.root.path_of("PatternGrid").unwrap();
     let (gx, gy) = ed.app.origin(&grid);
     let e = ed.model.engine;
-    let first = ed.model.visible_pads().0;
     let lay = ed.pattern.as_ref().unwrap().layout_for(&ed.model, ed.app.ctrl(&grid).unwrap().rect.w, ed.app.ctrl(&grid).unwrap().rect.h);
-    let g = lay.graphs[0];
-    assert_eq!((g.track, g.lane), (first, 0));
+    let t = lay.track(0);
+    let g = *lay.graphs.iter().find(|g| (g.track, g.lane) == (t, 0)).expect("the velocity lane");
     let _ = (gx, gy);
     ed.handle(&UiEvent::Mouse { path: grid.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::Down, x: 2.0, y: g.y + g.h * 0.75 });
     ed.handle(&UiEvent::Mouse { path: grid, overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::Up, x: 2.0, y: g.y + g.h * 0.75 });
     let pat = ed.model.pattern(e, ed.model.current_pattern(e));
-    let v = pat.tracks[first].steps[lay.first_step].lanes[0];
+    let v = pat.tracks[t].steps[lay.first_step].lanes[0];
     assert!((v - 0.25).abs() < 0.02, "velocity drawn {v}");
     if let Ok(out) = std::env::var("DREIST_MULTITRACK_SHOT") {
         ed.render(1.0).save_png(out).unwrap();
     }
+}
+
+/// Cmd + a trackpad scroll over the song zooms smoothly (a fraction of a
+/// zoom button step) about the pointer, within the buttons' range.
+#[test]
+fn song_cmd_trackpad_scroll_zooms_smoothly() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let body = ed.app.root.path_of("SongBody").unwrap();
+    let (bx, by) = ed.app.origin(&body);
+    for ev in ed.app.mouse_move(bx as f32 + 200.0, by as f32 + 60.0) {
+        ed.handle(&ev);
+    }
+    let view = |ed: &Editor| ed.song.as_ref().unwrap().view();
+    let (z0, _) = view(&ed);
+    ed.app.mods.cmd = true;
+    // 9 px of trackpad scroll = half a wheel line.
+    for ev in ed.app.mouse_scroll(0.0, 9.0, false) {
+        ed.handle(&ev);
+    }
+    let (z, s) = view(&ed);
+    assert!((z / z0 - 2f32.sqrt()).abs() < 1e-3, "zoom {z0} -> {z}");
+    assert!((200.0 / z + s - 200.0 / z0).abs() < 1e-3, "the quarter note under the pointer stays");
+    for _ in 0..20 {
+        for ev in ed.app.mouse_scroll(0.0, 40.0, true) {
+            ed.handle(&ev);
+        }
+    }
+    assert_eq!(view(&ed).0, 512.0, "zoom in stops at the Zoom In button's limit");
+    for _ in 0..30 {
+        for ev in ed.app.mouse_scroll(0.0, -40.0, true) {
+            ed.handle(&ev);
+        }
+    }
+    assert_eq!(view(&ed).0, 0.25, "zoom out stops at the Zoom Out button's limit");
 }
 
 #[test]
@@ -1507,7 +1543,8 @@ fn pattern_track_level_knob_sets_the_pad_gain() {
     let Ok(proj) = dreist_formats::Project::load(&p) else { return };
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(proj.raw)) else { return };
     let rows = ed.app.root.path_of("ControlsScrollView").unwrap();
-    // The third track row's knob.
+    // The third track row's knob (Pad 16 is the top row).
+    let pad = ed.model.visible_pads().0 + ed.model.visible_pads().1 - 3;
     let mut found = Vec::new();
     fn walk(c: &dreist_gui::Ctrl, p: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         if c.name == "PadLevel" {
@@ -1525,8 +1562,11 @@ fn pattern_track_level_knob_sets_the_pad_gain() {
     ed.handle(&UiEvent::ValueChanged { path: knob, name: "PadLevel".into(), id: 0, value: 0.4 });
     let e = ed.model.engine;
     let cmds = ed.take_commands();
-    assert!(cmds.iter().any(|c| matches!(c, Command::Message(m) if m.kind == dreist_engine::binding::id::SET_PAD_PARAMETER && m.index[..2] == [e as i32, 2] && m.value[0] == 0.4)), "{cmds:?}");
-    assert!((ed.model.pad_gain(e, 2) - 0.4).abs() < 1e-6);
+    assert!(
+        cmds.iter().any(|c| matches!(c, Command::Message(m) if m.kind == dreist_engine::binding::id::SET_PAD_PARAMETER && m.index[..2] == [e as i32, pad as i32] && m.value[0] == 0.4)),
+        "{cmds:?}"
+    );
+    assert!((ed.model.pad_gain(e, pad) - 0.4).abs() < 1e-6);
 }
 
 #[test]
@@ -3994,6 +4034,7 @@ fn rex_loops_slice_with_their_own_points_and_load_truncated_on_pads() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     assert!(ed.slicer.start(&ed.model, &f));
     assert_eq!(ed.slicer.slices.len(), 14);
+    assert!(ed.slicer.slices.iter().all(|s| s.locked));
     // On a pad the layer refers to the ".truncated" composite.
     assert!(browser::load_sample_into_layer(&mut ed.model, 0, 0, 0, &f));
     let name = ed.model.layer_node(0, 0, 0).and_then(|n| n.attr("AudioFileName")).unwrap().to_string();
@@ -5567,7 +5608,8 @@ fn right_click_menus_open_at_the_pointer() {
                 seen += 1;
                 let anchor = ed.app.ctrl(&m.anchor).cloned().unwrap_or_default();
                 let at = dreist_gui::app::menu_origin((px, py), (m.w, m.height()), (rw as f32, rh as f32));
-                let wide = m.w > 400.0;
+                // (The source list's menus name the machine's own drives.)
+                let wide = m.w > 400.0 && anchor.name != "SourceList";
                 let away = dreist_gui::app::menu_at_pointer(&anchor) && (m.x, m.y) != at;
                 if wide || away {
                     bad.push(format!("tab {tab} at ({x},{y}): menu {:?} {}x? at ({},{}) for {} {:?} {:?}", m.items.first(), m.w, m.x, m.y, anchor.name, anchor.class, anchor.rect));

@@ -286,7 +286,9 @@ impl Slicer {
         let mut analysis = match &rex_c {
             Some(c) => {
                 let mut a = SliceFile::new(n as u32);
-                a.slices = c.slices.iter().map(|&p| SlicePoint::manual(p as u32, false)).collect();
+                // The loop's own points come in locked (Dreist #244: the
+                // original shows them padlocked); they can still be moved.
+                a.slices = c.slices.iter().map(|&p| SlicePoint::manual(p as u32, true)).collect();
                 a.bpm = c.tempo;
                 a.bars = c.bars;
                 a
@@ -525,7 +527,7 @@ impl Slicer {
         let (w, h) = app.ctrl(path).map(|c| (c.rect.w as f32, c.rect.h as f32))?;
         let (tx, tw) = self.zoom_thumb(w);
         let view = (tx / w.max(1.0), tw / w.max(1.0));
-        Some(if crate::zoomslider::over_edge(view, w, h, x, y) { dreist_gui::cursor::Cursor::LeftRight } else { dreist_gui::cursor::Cursor::Arrow })
+        Some(if crate::zoomslider::over_edge_within(view, w, h, x, y, crate::zoomslider::DISC_GRAB) { dreist_gui::cursor::Cursor::LeftRight } else { dreist_gui::cursor::Cursor::Arrow })
     }
 
     fn mine(&self, path: &[usize]) -> bool {
@@ -1026,15 +1028,16 @@ impl Slicer {
                 let Some((tw, h)) = app.ctrl(path).map(|c| (c.rect.w as f32, c.rect.h as f32)) else { return false };
                 let (mut tx, mut thw) = self.zoom_thumb(tw);
                 match kind {
-                    // Left press [re:89f320]: within 2 px of an edge
-                    // resizes, inside the thumb moves it.
+                    // Left press [re:89f320]: on an edge's disc
+                    // (`DISC_GRAB`, Dreist #251) resizes, inside the thumb
+                    // moves it.
                     MouseKind::Down => {
                         let inside_y = *y >= 0.0 && *y < h;
                         let mode = if !inside_y {
                             None
-                        } else if (*x - tx).abs() < 2.0 {
+                        } else if (*x - tx).abs() < crate::zoomslider::DISC_GRAB {
                             Some(2)
-                        } else if (*x - (tx + thw)).abs() < 2.0 {
+                        } else if (*x - (tx + thw)).abs() < crate::zoomslider::DISC_GRAB {
                             Some(3)
                         } else if *x >= tx && *x < tx + thw {
                             Some(1)
@@ -1217,9 +1220,10 @@ impl Slicer {
                 }
             }
             "SliceWaveEditor" => {
-                let back = s.colour("WaveDisplayStyle", "colFill", Colour::rgba(210, 216, 222, 255));
-                let wave = s.colour("WaveDisplayStyle", "colAltFill", Colour::rgba(80, 88, 96, 255));
-                p.fill_rect(RectF::new(0.0, 0.0, w, h), back);
+                // As the layer's wave display (Dreist #250): the gradient
+                // backdrop and the waveform in colLine.
+                let wave = s.colour("WaveDisplayStyle", "colLine", Colour::rgba(80, 88, 96, 255));
+                crate::inspector::wave_backdrop(s, p, w, h);
                 let Some(a) = &self.audio else { return true };
                 let (v0, v1) = self.view;
                 let top = crate::timeline::WAVE_TOP;

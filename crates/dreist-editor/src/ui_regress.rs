@@ -139,8 +139,8 @@ fn pick(d: &mut Driver<Hosted>, label: &str) {
     d.click_at(m.x + 10.0, m.y + h * (i as f32 + 0.5), MouseButton::Left);
 }
 
-/// The pad menu's layer sub menus open at the pointer, over the item that
-/// opened them, not back under the pad.
+/// The pad menu's layer sub menus open beside the item that opened them
+/// ([re:4c1d6e]), not back under the pad.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn pad_layer_menus_open_at_the_pointer() {
@@ -278,6 +278,40 @@ fn disabled_controls_follow_the_layer() {
     d.step("drag an empty layer's pan knob");
     d.drag((x, y), (x, y - 40.0), 6);
     assert!((d.app().ctrl(&empty).unwrap().value - 0.5).abs() < 1e-3, "the disabled knob turned");
+    let _ = std::fs::remove_dir_all(dir);
+    d.assert_clean();
+}
+
+/// Dreist #248: the Playback and Choke menus take the first pick and show
+/// it, on the new document's untouched layer and on a pad that just got
+/// its sample, each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn playback_and_choke_menus_take_the_first_pick() {
+    let (dir, files) = samples("play-mode");
+    let Some(mut d) = driver(1.0) else { return };
+    d.frame();
+    let picks = |d: &mut Driver<Hosted>, list: &[(&str, &str)]| {
+        for (menu, label) in list {
+            let path = d.s.ed.app.root.path_of(menu).unwrap();
+            d.step(format!("pick {label} in {menu}"));
+            d.click(&path);
+            pick(d, label);
+            d.settle(2);
+            assert_eq!(d.app().ctrl(&path).unwrap().text, *label, "{menu} shows the pick");
+        }
+    };
+    picks(&mut d, &[("PlayMode", "Looping"), ("Choke", "Engine group 2")]);
+    let (e, p, l) = (d.s.ed.model.engine, d.s.ed.model.pad[0], d.s.ed.model.layer[0]);
+    let n = d.s.ed.model.layer_node(e, p, l).expect("the layer");
+    assert_eq!(n.attr("PlaybackMode").map(dreist_dsp::voice::PlaybackMode::canonical), Some("Looping"));
+    assert_eq!(n.attr("CutMode"), Some("Engine group 2"));
+    let pad = d.app().root.path_of("PadsMatrix").map(|m| [m, vec![1]].concat()).expect("pads");
+    let (x, y) = d.centre(&pad);
+    d.step("drop a sample on pad 2");
+    d.drop_files(x, y, vec![files[0].clone()]);
+    d.settle(4);
+    picks(&mut d, &[("PlayMode", "Gated"), ("Choke", "Self")]);
     let _ = std::fs::remove_dir_all(dir);
     d.assert_clean();
 }
@@ -577,6 +611,37 @@ fn by_overload(c: &Ctrl, overload: &str, path: &mut Vec<usize>) -> Option<Vec<us
         path.pop();
     }
     None
+}
+
+/// [re:7b2e94]: the track menu's Insert ▸ shows the pattern templates as
+/// pictures of their steps, no names, in file order; a pick inserts the
+/// template. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn insert_menu_shows_pattern_pictures() {
+    let Some(mut d) = driver(1.0) else { return };
+    let area = by_overload(&d.app().root, "TrackSelectArea", &mut Vec::new()).expect("a track row");
+    let templates = crate::patmenu::pattern_templates(&dreist_formats::paths::skin_dir());
+    assert!(!templates.is_empty());
+    d.step("right click the track name");
+    d.right_click(&area);
+    pick_menu(&mut d, "Insert ▸");
+    let m = d.app().menu.clone().expect("the Insert menu");
+    let shown: Vec<Vec<bool>> = m.items.iter().map(|i| dreist_gui::menu::pattern_steps(i).unwrap_or_else(|| panic!("a picture: {i:?}"))).collect();
+    assert_eq!(shown, templates.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>());
+    let widest = templates.iter().map(|(_, b)| b.len()).max().unwrap_or(0) as f32;
+    assert!(m.w >= widest * 11.0 + 2.0 + 10.0, "the pictures fit: {}", m.w);
+    d.frame();
+    pick_menu(&mut d, "");
+    assert!(d.app().menu.is_none());
+    let t = d.app().ctrl(&area[..area.len() - 1]).and_then(|r| r.attr("track")).and_then(|v| v.parse::<usize>().ok()).expect("the row's track");
+    let ed = &d.s.ed;
+    let e = ed.model.engine;
+    let pat = ed.model.pattern(e, ed.model.current_pattern(e));
+    let bits = &templates[0].1;
+    assert!((0..bits.len().min(pat.steps as usize)).all(|s| pat.tracks[t].steps[s].on == bits[s]), "the first template inserted");
+    d.cmd_key("z");
+    d.assert_clean();
 }
 
 fn find(d: &mut Driver<Hosted>, overload: &str) -> Option<Vec<usize>> {
@@ -894,6 +959,84 @@ fn slicer_stereo_lanes_repaint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Dreist #251: the zoom strip's edge points under the slicer's waveform
+/// show the resize cursor and, dragged anywhere on their discs, zoom in
+/// from either end. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_zoom_edges_zoom_in() {
+    let (dir, _) = samples("edge-zoom");
+    let f = dir.join("ten seconds.wav");
+    let left: Vec<f32> = (0..441000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &left).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer");
+    assert!(d.s.ed.open_slicer(&f));
+    slide_slicer_in(&mut d);
+    let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+    let zs = [ov.clone(), d.app().ctrl(&ov).and_then(|c| by_overload(c, "WaveDisplayZoomSlider", &mut Vec::new())).expect("zoom strip")].concat();
+    let r = d.app().abs_rect(&zs);
+    let (x0, w, cy) = (r.x as f32, r.w as f32, r.y as f32 + r.h as f32 / 2.0);
+    assert_eq!(d.s.ed.slicer.view(), (0, 441000));
+    // The discs sit on the edges, half outside the strip: grab them by
+    // their visible halves, a few pixels in.
+    d.step("hover the right edge point");
+    d.move_to(x0 + w - 4.0, cy);
+    assert_eq!(d.app().cursor, dreist_gui::cursor::Cursor::LeftRight, "the disc shows the resize cursor");
+    d.step("drag the right edge point to the middle");
+    d.drag((x0 + w - 4.0, cy), (x0 + w / 2.0, cy), 6);
+    let (a, b) = d.s.ed.slicer.view();
+    assert!(a == 0 && b < 441000 * 6 / 10, "the right edge zooms in: {a}..{b}");
+    d.step("drag the left edge point a quarter in");
+    d.drag((x0 + 4.0, cy), (x0 + w / 4.0, cy), 6);
+    let (a2, b2) = d.s.ed.slicer.view();
+    assert!(a2 > 441000 / 5 && b2 == b, "the left edge zooms in: {a2}..{b2}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dreist #250: the slicer's waveform stands out from its backdrop as the
+/// layer's wave display does: the wave in colLine on the colFill →
+/// colAltFill gradient.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_wave_has_contrast() {
+    let (dir, _) = samples("wave-contrast");
+    let f = dir.join("square.wav");
+    let v: Vec<f32> = (0..44100).map(|i| if (i / 50) % 2 == 0 { 0.9 } else { -0.9 }).collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer");
+    assert!(d.s.ed.open_slicer(&f));
+    slide_slicer_in(&mut d);
+    let ov = d.app().root.path_of("SlicerOverlay").expect("slicer");
+    let wave = [ov.clone(), d.app().ctrl(&ov).and_then(|c| by_overload(c, "SliceWaveEditor", &mut Vec::new())).expect("wave")].concat();
+    let r = d.app().abs_rect(&wave);
+    let img = d.s.ed.render_frame(1.0).clone();
+    let px = |x: i32, y: i32| {
+        let c = img.pixel(x as u32, y as u32).unwrap();
+        (c.red(), c.green(), c.blue())
+    };
+    let lum = |(r, g, b): (u8, u8, u8)| {
+        let f = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    };
+    // Left lane: the wave fills most of it; its middle row is wave, a row
+    // just under the timeline strip is backdrop.
+    let top = r.y + crate::timeline::WAVE_TOP as i32;
+    let lane = (r.y + r.h - top) / 2;
+    let x = r.x + r.w / 3;
+    let (wave_px, back_px) = (px(x, top + lane / 2), px(x, top + 1));
+    let (a, b) = (lum(wave_px), lum(back_px));
+    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    assert!(ratio > 2.5, "wave {wave_px:?} on {back_px:?}: contrast {ratio:.2}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The mouse wheel over the slicer's waveform zooms in and out about the
 /// pointer, and with Shift scrolls the view, as the original's wave
 /// display does. Each frame checked.
@@ -973,6 +1116,39 @@ fn run_configs(name: &str, configs: &[Config]) {
         let f = d.take_failures();
         assert!(f.is_empty(), "size {size:?}, scale {scale}, UI scale {ui}%:\n{}", f.iter().map(|f| format!("  {f}")).collect::<Vec<_>>().join("\n"));
     }
+}
+
+/// [re:108df2]: the global mixer's engine faders show the live mark at
+/// 0 dB whatever the fader's value, as the original does; the aux and
+/// master faders (plain sliders) have none. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn global_mixer_engine_faders_show_the_live_mark() {
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the global mixer");
+    d.s.ed.model.editor_tab = 5;
+    d.s.ed.sync();
+    d.frame();
+    fn faders(c: &Ctrl, out: &mut Vec<(String, bool)>) {
+        if !c.visible {
+            return;
+        }
+        if c.name == "GainSlider" {
+            let at_unity = c.attr("modPosition").and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| (v - dreist_formats::params::UNITY_GAIN).abs() < 1e-6);
+            out.push((c.class.clone(), c.attr("liveMark") == Some("true") && at_unity));
+        }
+        for k in &c.children {
+            faders(k, out);
+        }
+    }
+    let mut all = Vec::new();
+    faders(&d.app().root, &mut all);
+    let engines = all.iter().filter(|(class, _)| class == "CtrlTransmodSlider").count();
+    assert_eq!(engines, 8, "{all:?}");
+    for (class, marked) in &all {
+        assert_eq!(*marked, class == "CtrlTransmodSlider", "{class}");
+    }
+    d.assert_clean();
 }
 
 /// The global mixer's engine and aux strips read "Master" when unrouted and
@@ -1057,6 +1233,159 @@ fn slicer_follows_browser_presses() {
     d.settle(30);
     d.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dreist #244: the browser's Auto load, Slice and Preview act on a REX
+/// loop as on an audio file: Auto load puts it on the pad (as its
+/// ".truncated" composite), Slice opens the slicer on its own slice points
+/// (where the REX library and the factory loop are installed). Each frame
+/// checked. The loop's slices come in locked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_buttons_act_on_rex_loops() {
+    use dreist_gui::app::MouseButton;
+    let (dir, _) = samples("rex-press");
+    let home = std::env::var("HOME").unwrap_or_default();
+    let factory = std::path::PathBuf::from(home).join(dreist_formats::legacy::LITE_FACTORY).join("Loops/Breaks/130 Whitekit 03 KS.rx2");
+    let real = factory.exists() && dreist_engine::rex::load(&factory).is_some();
+    let rex = dir.join("a loop.rx2");
+    if real {
+        std::fs::copy(&factory, &rex).unwrap();
+    } else {
+        std::fs::write(&rex, b"not decodable here").unwrap();
+    }
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+    }
+    d.s.ed.sync();
+    d.frame();
+    let row = d.s.ed.browser.as_ref().unwrap().entry_paths().iter().position(|p| *p == rex).expect("the REX row");
+    let page = d.s.ed.browser.as_ref().unwrap().page().to_vec();
+    let button = |d: &mut Driver<Hosted>, name: &str| [page.clone(), d.app().ctrl(&page).and_then(|c| c.path_of(name)).unwrap_or_else(|| panic!("{name}"))].concat();
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    let press = |d: &mut Driver<Hosted>, row: usize| {
+        d.step(format!("press row {row}"));
+        d.click_at(r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32, MouseButton::Left);
+        d.settle(10);
+    };
+    let auto = button(&mut d, "AutoAllocateButton");
+    d.step("Auto load on");
+    d.click(&auto);
+    press(&mut d, row);
+    let (e, p, l) = (d.s.ed.model.engine, d.s.ed.model.pad[0], d.s.ed.model.layer[0]);
+    let name = d.s.ed.model.layer_node(e, p, l).and_then(|n| n.attr("AudioFileName")).unwrap_or_default().to_string();
+    assert!(name.ends_with("a loop.rx2.truncated"), "Auto load puts the loop on the pad: {name:?}");
+    d.step("Auto load off");
+    d.click(&auto);
+    if real {
+        let slice = button(&mut d, "SliceModeButton");
+        d.step("Slice on");
+        d.click(&slice);
+        press(&mut d, (row + 1) % 2);
+        press(&mut d, row);
+        d.settle(30);
+        assert!(d.s.ed.slicer.open, "Slice opens the slicer on the loop");
+        assert_eq!(d.s.ed.slicer.file.as_deref(), Some(rex.as_path()));
+        assert_eq!(d.s.ed.slicer.slices.len(), 14, "with the loop's own slices");
+        assert!(d.s.ed.slicer.slices.iter().all(|s| s.locked), "locked");
+    }
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dreist #247: with Auto load off and Preview on, a press on a file plays
+/// it and a double click loads it into the pad's current layer; with Alt,
+/// into the pad's first free layer. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn browser_double_click_loads_the_file() {
+    use dreist_gui::app::MouseButton;
+    let (dir, files) = samples("double-click");
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("browse the folder");
+    if let Some(b) = d.s.ed.browser.as_mut() {
+        b.browse(dir.clone());
+        b.set_preview_mode(true);
+    }
+    d.s.ed.sync();
+    d.frame();
+    let rows = d.s.ed.browser.as_ref().unwrap().entry_paths();
+    let list = find(&mut d, "BrowserFileList").expect("file list");
+    let r = d.app().abs_rect(&list);
+    let at = |row: usize| (r.x as f32 + 30.0, r.y as f32 + 8.0 + 16.0 * row as f32);
+    let (e, p) = (d.s.ed.model.engine, d.s.ed.model.pad[0]);
+    let file = |d: &mut Driver<Hosted>, l: usize| d.s.ed.model.layer_node(e, p, l).and_then(|n| n.attr("AudioFileName")).unwrap_or_default().to_string();
+    let (x, y) = at(1);
+    d.step("press row 1");
+    d.click_at(x, y, MouseButton::Left);
+    d.settle(4);
+    assert_eq!(file(&mut d, 0), "", "a press only previews");
+    d.step("double click row 1");
+    d.click_at(x, y, MouseButton::Left);
+    d.settle(4);
+    assert_eq!(file(&mut d, 0), rows[1].to_string_lossy(), "the double click loads it");
+    let (x, y) = at(2);
+    d.step("Alt double click row 2");
+    d.click_at(x, y, MouseButton::Left);
+    d.app().mods.alt = true;
+    d.click_at(x, y, MouseButton::Left);
+    d.app().mods.alt = false;
+    d.settle(4);
+    assert_eq!(file(&mut d, 0), rows[1].to_string_lossy(), "Alt keeps the current layer");
+    assert_eq!(file(&mut d, 1), rows[2].to_string_lossy(), "and fills the first free one");
+    let _ = files;
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Cmd (Ctrl) + wheel over the song zooms in and out about the pointer,
+/// one zoom button step per notch, and the plain wheel still scrolls; each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn song_cmd_wheel_zooms_about_the_pointer() {
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        let body = open_tab_with(&mut d, "SongBody").expect("song view");
+        let r = d.app().abs_rect(&body);
+        let x = r.x as f32 + r.w as f32 * 0.6;
+        d.move_to(x, r.y as f32 + r.h as f32 / 2.0);
+        let view = |d: &mut Driver<Hosted>| d.s.ed.song.as_ref().expect("song panel").view();
+        let qn = |(zoom, scroll): (f32, f32)| (x - r.x as f32) / zoom + scroll;
+        let (z0, s0) = view(&mut d);
+        let under = qn((z0, s0));
+        let wheel = |d: &mut Driver<Hosted>, cmd: bool, ctrl: bool, dy: f32| {
+            d.app().mods.cmd = cmd;
+            d.app().mods.ctrl = ctrl;
+            d.wheel(0.0, dy);
+            d.app().mods.cmd = false;
+            d.app().mods.ctrl = false;
+        };
+        d.step("cmd + wheel up zooms in");
+        wheel(&mut d, true, false, 1.0);
+        let v = view(&mut d);
+        assert_eq!(v.0, z0 * 2.0, "one notch = one zoom button step");
+        assert!((qn(v) - under).abs() < 1e-3, "quarter note {under} stays under the pointer, now {}", qn(v));
+        d.step("ctrl + wheel up zooms in again");
+        wheel(&mut d, false, true, 1.0);
+        let v = view(&mut d);
+        assert_eq!(v.0, z0 * 4.0);
+        assert!((qn(v) - under).abs() < 1e-3, "quarter note {under} stays under the pointer, now {}", qn(v));
+        d.step("cmd + wheel down zooms out");
+        wheel(&mut d, true, false, -1.0);
+        let v = view(&mut d);
+        assert_eq!(v.0, z0 * 2.0);
+        assert!((qn(v) - under).abs() < 1e-3, "quarter note {under} stays under the pointer, now {}", qn(v));
+        d.step("the plain wheel scrolls without zooming");
+        wheel(&mut d, false, false, -1.0);
+        let w = view(&mut d);
+        assert_eq!(w.0, v.0, "no zoom without the modifier");
+        assert!(w.1 > v.1, "scrolled right: {} -> {}", v.1, w.1);
+        d.assert_clean();
+    }
 }
 
 /// The song page: headers show the engine names and follow a rename,
@@ -1625,6 +1954,50 @@ fn song_work(d: &mut Driver<Hosted>) {
     for _ in 0..8 {
         d.cmd_key("z");
     }
+}
+
+/// [re:4c1d6e]: the pad menu's sub menus open beside their item while the
+/// pointer is over it and the pad menu stays; another item of the pad
+/// menu closes the sub menu, and a pick there acts on the pad. Each frame
+/// checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn pad_sub_menus_cascade_beside_their_item() {
+    let Some(mut d) = driver(1.0) else { return };
+    let pad = d.app().root.path_of("PadsMatrix").map(|m| [m, vec![0]].concat()).expect("pads");
+    d.step("right click the pad");
+    d.right_click(&pad);
+    let root = d.app().menu.clone().expect("pad menu");
+    let row = |label: &str| {
+        let i = root.items.iter().position(|s| s.starts_with(label)).unwrap_or_else(|| panic!("{label} in {:?}", root.items));
+        (i, root.x + 10.0, root.y + 20.0 * i as f32 + 10.0)
+    };
+    let (clone, x, y) = row("Clone pad");
+    d.step("point at Clone pad...");
+    d.move_to(x, y);
+    let m = d.app().menu.clone().expect("open");
+    assert_eq!(m.level(), 1, "a sub menu");
+    assert_eq!(m.items, ["Upwards", "Downwards", "Centered"]);
+    assert_eq!(m.parents[0].hover, Some(clone), "the pad menu stays, its item lit");
+    assert!(m.x == root.x + root.w - 2.0 || m.x == root.x + 2.0 - m.w, "beside the pad menu: {} {} {}", m.x, root.x, root.w);
+    assert_eq!(m.y, (root.y + 20.0 * clone as f32 - 4.0).min(d.app().root.rect.h as f32 - m.height()));
+    let (_, x, y) = row("Set colour label");
+    d.step("point at Set colour label...");
+    d.move_to(x, y);
+    let m = d.app().menu.clone().expect("open");
+    assert_eq!(m.level(), 1);
+    assert!(m.items[0].starts_with(dreist_gui::menu::GRID), "the colour sub menu replaced Clone's: {:?}", m.items);
+    let (_, x, y) = row("Lock pad");
+    d.step("point at Lock pad");
+    d.move_to(x, y);
+    assert_eq!(d.app().menu.as_ref().map(|m| m.level()), Some(0), "the sub menu closed");
+    d.step("click Lock pad");
+    d.click_at(x, y, dreist_gui::app::MouseButton::Left);
+    assert!(d.app().menu.is_none());
+    let e = d.s.ed.model.engine;
+    assert!(crate::padmenu::pad_locked(&d.s.ed.model, e, 0), "the pad menu's pick acts on the pad");
+    d.cmd_key("z");
+    d.assert_clean();
 }
 
 /// Picks the open menu's item ending with `label` (its first enabled item
