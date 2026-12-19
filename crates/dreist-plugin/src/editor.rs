@@ -396,6 +396,7 @@ impl Editor for DreistEditor {
         let link = Box::new(move |ed: &mut DreistGui, cmds: Vec<Command>| {
             // The host resized the view (its window's frame): the editor
             // follows, and the window with the next frame.
+            ed.session_rate = bridge.sample_rate();
             let host = bridge.host_size.swap(0, Ordering::AcqRel);
             if host != 0 {
                 let ui = ed.app.ui_scale.max(0.25);
