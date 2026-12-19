@@ -543,7 +543,7 @@ impl Editor for DreistEditor {
                 ed.load_progress(f);
             }
             ed.model.memory = Some(bridge.sample_bytes.load(Ordering::Acquire));
-            ed.set_playback(inbox.playing, inbox.steps, inbox.song_pos);
+            ed.set_playback_at(inbox.playing, inbox.steps, &inbox.track_steps.0, inbox.song_pos);
             ed.set_preview_position(inbox.preview_pos);
             // The preview volume is editor-side.
             if let Some(view) = inbox.sampler.take() {

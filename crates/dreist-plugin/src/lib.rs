@@ -509,6 +509,11 @@ impl Plugin for DreistPlugin {
             for (e, st) in s.steps.iter_mut().enumerate() {
                 *st = engine.current_step(e);
             }
+            for (e, at) in s.track_steps.0.iter_mut().enumerate() {
+                if let Some(steps) = engine.track_steps(e) {
+                    *at = *steps;
+                }
+            }
             s.seq_steps = Some(engine.seq_steps());
             // The values the editor's modulation marks show (filled in
             // place, no allocation).

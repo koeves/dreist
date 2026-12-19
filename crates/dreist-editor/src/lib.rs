@@ -670,6 +670,8 @@ pub mod screens;
 mod screens_test;
 
 #[cfg(test)]
+mod automation_tests;
+#[cfg(test)]
 mod behave_tests;
 #[cfg(test)]
 mod resize_tests;
