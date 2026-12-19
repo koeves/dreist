@@ -276,6 +276,9 @@ section("Sliders, knobs, modulation")
 DIAL = dict(optDrawBorder="false", colFill="PanelMedium", colFillHighlight="EditorMedium", colAltFill="PanelDarkest", colBorder="PanelDarkest", colAltBorder="PanelBrightest")
 S("SliderStyle", realDisabledAlpha="0.4", **DIAL)
 S("KnobStyle", **DIAL)
+# Small centred knobs have no arc at their middle and no value dot: a line
+# across the ring marks the value (the hub is .4 of the dial across).
+S("MarkedKnobStyle", "KnobStyle", optPointer="true", colPointer="EditorMedium", realPointerStart="0.4", realPointerInset="-6", realPointerWidth="2")
 S("AltKnobStyle", "KnobStyle", colFill="PanelMediumAlpha03", colFillHighlight="EditorBrightest")
 TM = dict(optDrawBorder="false", colBorder="Transparent", colModulationIndication="EditorAltBrightest", colModTrackFill="PanelMediumAlpha05",
           colFill="PanelAltDark", colAltFill="EditorMedium", colHandleBorder="PanelBrightest", colHandleFill="PanelDarkest",

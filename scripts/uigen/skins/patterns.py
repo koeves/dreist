@@ -145,7 +145,7 @@ def graph_lane():
         btn("OptionsButton", (8, 2, 20, 20), "", "Graph tools", style="ExExLargeIconButtonStyle", pin="lt", id=100009),
         btn("GraphCombo", (30, 2, W - 32, 20), None, "Graph to show", style="DefaultPopupButtonStyle", pin="lrt", id=100009),
         N("Labeller", None, (0, 25, W, 50), pin="lrtb", enumTextPosition="Below", intTextOffset=-1, style="SmallControlLabellerStyle", kids=[
-            *[N("Knob", n, (12 + i * 35, 4, 20, 20), displayName=cap, id=i_d, optCentered=True, **SMALL_KNOB)
+            *[N("Knob", n, (12 + i * 35, 4, 20, 20), displayName=cap, id=i_d, optCentered=True, **{**SMALL_KNOB, "style": "MarkedKnobStyle"})
               for i, (n, cap, i_d) in enumerate(knobs)],
             N("Button", "Learn", (W - 52, 35, 50, 12), pin="r", style="DefaultSmallButtonStyle", text="Learn")]),
         btn("AddButton", (8, H - 14, 12, 12), "+", "Add a graph lane", style="TransparentButtonStyle"),

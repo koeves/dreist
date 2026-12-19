@@ -306,3 +306,33 @@ fn opening_automation_scrolls_to_it() {
     let row = lane_row(&ed, first, 0);
     assert_eq!(click(&mut ed, row, "AddButton"), 2);
 }
+
+/// The graph knobs mark the value they are at, also at their middle, where
+/// a centred knob has no arc.
+#[test]
+fn graph_knobs_mark_their_value_at_rest() {
+    let Some(mut ed) = editor(1400, 850) else { return };
+    let (e, t) = (ed.model.engine, ed.model.visible_pads().0 + 15);
+    open(&mut ed, t, &[0]);
+    let row = lane_row(&ed, t, 0);
+    let marked = |ed: &mut Editor, name: &str, value: f32| {
+        let (x, y) = ed.app.origin(&in_row(ed, &row, name));
+        let p = ed.render_frame(1.0).clone();
+        // On the ring at the value's angle, and at the ring's far side.
+        let at = |v: f32| {
+            let a = (110.0 + v * 320.0f32).to_radians();
+            p.pixel((x as f32 + 10.0 + a.cos() * 7.0) as u32, (y as f32 + 10.0 + a.sin() * 7.0) as u32).unwrap()
+        };
+        at(value) != at(if value > 0.5 { 0.2 } else { 0.8 })
+    };
+    for name in ["ScaleKnob", "CompKnob", "RandKnob", "VarianceKnob"] {
+        assert!(marked(&mut ed, name, 0.5), "{name} at rest");
+    }
+    let cur = ed.model.current_pattern(e);
+    assert_eq!(ed.model.pattern(e, cur).tracks[t].rand[0], 0.5);
+    let knob = in_row(&ed, &row, "VarianceKnob");
+    turn(&mut ed, &knob, 60.0);
+    release(&mut ed);
+    ed.sync();
+    assert!(marked(&mut ed, "VarianceKnob", 0.8), "Variance at its amount");
+}
