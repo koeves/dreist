@@ -26,6 +26,9 @@ pub struct Model {
     pub playing: bool,
     /// Current (limited) step per engine, from the audio thread.
     pub steps: [Option<u32>; ENGINES],
+    /// The step each track of each engine is on (`Engine::track_steps`);
+    /// empty until the engine reports.
+    pub track_steps: Vec<[u32; dreist_engine::pattern::TRACKS]>,
     /// Mini sequencer playing step per transmod slot (−1: none), from the
     /// audio thread ([re:0440ca]).
     pub seq_steps: [i32; 16],
@@ -231,6 +234,7 @@ impl Model {
             bank: 0,
             playing: false,
             steps: [None; ENGINES],
+            track_steps: Vec::new(),
             seq_steps: [-1; 16],
             name: None,
             editor_tab: 0,
