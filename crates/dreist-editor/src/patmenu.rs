@@ -63,34 +63,7 @@ enum Action {
     None,
 }
 
-/// [re:8a256e]: the `.patterntemplate`
-/// files of `<Resources>/Pattern Templates` as (name, steps on/off).
-pub fn pattern_templates(resources: &std::path::Path) -> Vec<(String, Vec<bool>)> {
-    let dir = resources.parent().unwrap_or(resources).join("Pattern Templates");
-    let mut files: Vec<std::path::PathBuf> =
-        std::fs::read_dir(&dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("patterntemplate"))).collect()).unwrap_or_default();
-    files.sort();
-    files
-        .iter()
-        .filter_map(|f| {
-            let text = std::fs::read_to_string(f).ok()?;
-            let root = Node::parse(&text).ok()?;
-            let n = if root.class == "InsertablePattern" { root } else { root.children.into_iter().find(|c| c.class == "InsertablePattern")? };
-            let bits: Vec<bool> = (0..).map_while(|i| n.attr(&format!("Element{i}")).map(|v| v.trim() == "true")).collect();
-            if bits.is_empty() {
-                return None;
-            }
-            // `<VString name="PatternName">text</VString>` (text content).
-            let name = text
-                .split_once("name=\"PatternName\">")
-                .and_then(|(_, r)| r.split_once('<'))
-                .map(|(t, _)| t.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-            Some((name, bits))
-        })
-        .collect()
-}
+pub use dreist_editor_core::templates::pattern_templates;
 
 #[derive(Default)]
 pub struct PatMenu {
@@ -442,8 +415,8 @@ impl PatMenu {
             }
             Action::InsertMenu => {
                 // [re:7b2e94]: the templates as pictures of their steps.
-                let items =
-                    pattern_templates(&dreist_formats::paths::skin_dir()).into_iter().enumerate().map(|(i, (_, bits))| (dreist_gui::menu::pattern_item(&bits), Action::Insert(i), true)).collect();
+                let templates = pattern_templates(&dreist_formats::paths::skin_dir());
+                let items = dreist_editor_core::templates::insert_items(&templates).into_iter().enumerate().map(|(i, t)| (t, Action::Insert(i), true)).collect();
                 self.show(app, anchor, n, items);
                 false
             }
