@@ -1150,6 +1150,42 @@ fn multitrack_automation_lanes() {
     }
 }
 
+/// Cmd + a trackpad scroll over the song zooms smoothly (a fraction of a
+/// zoom button step) about the pointer, within the buttons' range.
+#[test]
+fn song_cmd_trackpad_scroll_zooms_smoothly() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    ed.model.editor_tab = 2;
+    ed.sync();
+    let body = ed.app.root.path_of("SongBody").unwrap();
+    let (bx, by) = ed.app.origin(&body);
+    for ev in ed.app.mouse_move(bx as f32 + 200.0, by as f32 + 60.0) {
+        ed.handle(&ev);
+    }
+    let view = |ed: &Editor| ed.song.as_ref().unwrap().view();
+    let (z0, _) = view(&ed);
+    ed.app.mods.cmd = true;
+    // 9 px of trackpad scroll = half a wheel line.
+    for ev in ed.app.mouse_scroll(0.0, 9.0, false) {
+        ed.handle(&ev);
+    }
+    let (z, s) = view(&ed);
+    assert!((z / z0 - 2f32.sqrt()).abs() < 1e-3, "zoom {z0} -> {z}");
+    assert!((200.0 / z + s - 200.0 / z0).abs() < 1e-3, "the quarter note under the pointer stays");
+    for _ in 0..20 {
+        for ev in ed.app.mouse_scroll(0.0, 40.0, true) {
+            ed.handle(&ev);
+        }
+    }
+    assert_eq!(view(&ed).0, 512.0, "zoom in stops at the Zoom In button's limit");
+    for _ in 0..30 {
+        for ev in ed.app.mouse_scroll(0.0, -40.0, true) {
+            ed.handle(&ev);
+        }
+    }
+    assert_eq!(view(&ed).0, 0.25, "zoom out stops at the Zoom Out button's limit");
+}
+
 #[test]
 fn song_part_select_move_duplicate() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };

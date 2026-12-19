@@ -1341,6 +1341,53 @@ fn browser_double_click_loads_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Cmd (Ctrl) + wheel over the song zooms in and out about the pointer,
+/// one zoom button step per notch, and the plain wheel still scrolls; each
+/// frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn song_cmd_wheel_zooms_about_the_pointer() {
+    for scale in [1.0f32, 1.5] {
+        let Some(mut d) = driver(scale) else { return };
+        let body = open_tab_with(&mut d, "SongBody").expect("song view");
+        let r = d.app().abs_rect(&body);
+        let x = r.x as f32 + r.w as f32 * 0.6;
+        d.move_to(x, r.y as f32 + r.h as f32 / 2.0);
+        let view = |d: &mut Driver<Hosted>| d.s.ed.song.as_ref().expect("song panel").view();
+        let qn = |(zoom, scroll): (f32, f32)| (x - r.x as f32) / zoom + scroll;
+        let (z0, s0) = view(&mut d);
+        let under = qn((z0, s0));
+        let wheel = |d: &mut Driver<Hosted>, cmd: bool, ctrl: bool, dy: f32| {
+            d.app().mods.cmd = cmd;
+            d.app().mods.ctrl = ctrl;
+            d.wheel(0.0, dy);
+            d.app().mods.cmd = false;
+            d.app().mods.ctrl = false;
+        };
+        d.step("cmd + wheel up zooms in");
+        wheel(&mut d, true, false, 1.0);
+        let v = view(&mut d);
+        assert_eq!(v.0, z0 * 2.0, "one notch = one zoom button step");
+        assert!((qn(v) - under).abs() < 1e-3, "quarter note {under} stays under the pointer, now {}", qn(v));
+        d.step("ctrl + wheel up zooms in again");
+        wheel(&mut d, false, true, 1.0);
+        let v = view(&mut d);
+        assert_eq!(v.0, z0 * 4.0);
+        assert!((qn(v) - under).abs() < 1e-3, "quarter note {under} stays under the pointer, now {}", qn(v));
+        d.step("cmd + wheel down zooms out");
+        wheel(&mut d, true, false, -1.0);
+        let v = view(&mut d);
+        assert_eq!(v.0, z0 * 2.0);
+        assert!((qn(v) - under).abs() < 1e-3, "quarter note {under} stays under the pointer, now {}", qn(v));
+        d.step("the plain wheel scrolls without zooming");
+        wheel(&mut d, false, false, -1.0);
+        let w = view(&mut d);
+        assert_eq!(w.0, v.0, "no zoom without the modifier");
+        assert!(w.1 > v.1, "scrolled right: {} -> {}", v.1, w.1);
+        d.assert_clean();
+    }
+}
+
 /// The song page: headers show the engine names and follow a rename,
 /// sectioned parts (bottom strip and grip) and narrow ones repaint cleanly
 /// while selected and moved, each frame checked.
