@@ -361,7 +361,7 @@ impl Scenes {
                 if path.starts_with(&sp) && (0..24).contains(&n) {
                     let e = model.engine;
                     out.push(crate::command::msg(dreist_engine::binding::id::SELECT_PATTERN, &[e as i32, -1, -1, n], &[0.0]));
-                    crate::pattern::set_current_pattern(model, e, n as usize);
+                    crate::pattern::set_current_pattern(&mut model.doc, e, n as usize);
                     return true;
                 }
             }
