@@ -138,9 +138,10 @@ impl Drop for DreistPlugin {
         // The next instance reports to the diagnostics log (the last one
         // stops the log's thread).
         dreist_engine::diag::release(self.diag_id);
-        // The last instance also waits for the background jobs (preview
-        // decodes, waveforms, exports, searches) of every instance.
-        if dreist_engine::diag::instances() == 0 && !dreist_engine::jobs::wait_idle(JOBS_WAIT) {
+        // The last instance also stops the background jobs (preview
+        // decodes, waveforms, exports, searches) of every instance and
+        // waits for them.
+        if dreist_engine::diag::instances() == 0 && !dreist_engine::jobs::stop_all(JOBS_WAIT) {
             nih_log!("background jobs still running at unload");
         }
     }
@@ -637,7 +638,7 @@ impl ClapPlugin for DreistPlugin {
 impl Vst3Plugin for DreistPlugin {
     const VST3_CLASS_ID: [u8; 16] = *b"DreistRsDrumSmp1";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum, Vst3SubCategory::Sampler];
-    /// Studio One routes no kAux output buses: the sub outputs are main buses.
+    /// Studio One routes no kAux output buses: there the sub outputs are main buses.
     const VST3_AUX_OUTPUTS_AS_MAIN: bool = true;
 }
 

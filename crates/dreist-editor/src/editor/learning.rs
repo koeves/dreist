@@ -184,7 +184,7 @@ impl Editor {
             if name == "LearnButton" {
                 self.learn.active = !self.learn.active;
                 self.learn.target = None;
-                self.inspector.learn_buttons(&mut self.app, self.learn.active);
+                self.inspector.learn_buttons(&mut self.app, &self.model, self.learn.active);
                 return true;
             }
         }
@@ -192,7 +192,7 @@ impl Editor {
             return false;
         }
         if let UiEvent::MenuSelected { index, .. } = ev {
-            let Some(stage) = self.learn.menu.take() else { return false };
+            let Some(stage) = self.learn.levels.pick(&self.app, self.learn.menu.take()) else { return false };
             let anchor = self.learn.target.as_ref().map(|t| t.path.clone());
             let next = match (&stage, *index) {
                 (learn::MenuStage::Top, 0) => Some(learn::MenuStage::Channels),

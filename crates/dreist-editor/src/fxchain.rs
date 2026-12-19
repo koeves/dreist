@@ -2,7 +2,8 @@
 //! one [re:052ee5] per effect slot (header = effect type in upper
 //! case, `SetupPanel` with input trim / mix / output) holding the effect's
 //! own skin (`Effects/FX/<name>.skin`, table in [re:46bffe]
-//! [re:a200d6]), plus `EmptyEffect.skin` to add one.
+//! [re:a200d6]); every slot without an effect (of six) shows
+//! `EmptyEffect.skin` to add one there.
 //!
 //! [re:0e72ae] binds `Control<n>` to effect
 //! parameter n−1 (up to 12); changes post `e_setFXParameter` 0x59 with index
@@ -30,6 +31,8 @@ use dreist_gui::{Ctrl, Rect, Skin};
 use crate::command::{Command, msg};
 use crate::model::Model;
 
+/// Effect slots in a chain.
+pub const SLOTS: usize = 6;
 pub const CATEGORIES: [&str; 6] = ["Distortion", "Dynamics", "EQ", "Filters", "FX", "Reverbs"];
 #[cfg(test)]
 use dreist_formats::params::effect_category as category;
@@ -453,6 +456,8 @@ pub struct FxPanel {
     built: Option<(Target, Vec<(usize, usize)>)>,
     /// Open menu: the slot it acts on (None = add) and its item actions.
     menu: Option<(Option<usize>, Vec<Action>)>,
+    /// The menus a sub menu cascades from.
+    menu_levels: dreist_gui::menu::Cascade<(Option<usize>, Vec<Action>)>,
     resources: std::path::PathBuf,
     /// A save the editor should run (file dialog + write).
     pub save_request: Option<SaveRequest>,
@@ -490,6 +495,7 @@ impl FxPanel {
             fx_skins,
             built: None,
             menu: None,
+            menu_levels: Default::default(),
             resources: dreist_formats::paths::skin_dir(),
             save_request: None,
             chain_presets: Default::default(),
@@ -513,7 +519,26 @@ impl FxPanel {
             sc.set_attr("stackAxis", "h".into());
             // [re:3c0f5e]: the slots scroll sideways.
             sc.set_attr("scrollAxes", "h".into());
+            // As the original: six slots, each an effect panel or an
+            // empty slot with its own Add button.
+            let empty_at = |slot: usize, x: i32| {
+                self.empty_tpl.clone().map(|mut empty| {
+                    let w = empty.rect.w;
+                    empty.set_rect(Rect::new(x, 0, w, h));
+                    empty.set_attr("emptySlot", slot.to_string());
+                    empty
+                })
+            };
+            let mut next = 0;
             for (slot, kind, node) in fx {
+                while next < *slot && next < SLOTS {
+                    if let Some(empty) = empty_at(next, x) {
+                        x += empty.rect.w;
+                        sc.children.push(empty);
+                    }
+                    next += 1;
+                }
+                next = next.max(slot + 1);
                 let Some(mut panel) = self.panel_tpl.clone() else { continue };
                 panel.display_name = title(*kind, node);
                 panel.set_attr("fxSlot", slot.to_string());
@@ -535,10 +560,12 @@ impl FxPanel {
                 x += w;
                 sc.children.push(panel);
             }
-            if let Some(mut empty) = self.empty_tpl.clone() {
-                let w = empty.rect.w;
-                empty.set_rect(Rect::new(x, 0, w, h));
-                sc.children.push(empty);
+            while next < SLOTS {
+                if let Some(empty) = empty_at(next, x) {
+                    x += empty.rect.w;
+                    sc.children.push(empty);
+                }
+                next += 1;
             }
             dreist_gui::scroll::place(sc);
         }
@@ -795,6 +822,11 @@ impl FxPanel {
         }
     }
 
+    /// The slot of the empty slot panel holding `path`.
+    fn empty_slot(&self, app: &App, path: &[usize]) -> Option<usize> {
+        (self.host.len()..=path.len()).rev().find_map(|n| app.ctrl(&path[..n])?.attr("emptySlot")?.parse().ok())
+    }
+
     fn slot_of(&self, app: &App, path: &[usize]) -> Option<(usize, usize)> {
         if !path.starts_with(&self.host) {
             return None;
@@ -828,7 +860,7 @@ impl FxPanel {
     }
 
     /// The chain menu: Save preset, Clear chain, then the user and the
-    /// system presets (folders as submenus — the menu is tokenised on '/').
+    /// system presets (folders as sub menus; the menu is tokenised on '/').
     fn chain_menu(&self, current: Option<&str>) -> Vec<(String, Action)> {
         let mut v = vec![("Save preset".to_string(), Action::ChainSave), ("Clear chain".to_string(), Action::ChainClear)];
         let (u, sys) = chain_dirs(&self.resources);
@@ -999,7 +1031,7 @@ impl FxPanel {
         let [e, p, l] = t.index();
         match ev {
             UiEvent::MenuSelected { anchor, index, .. } if anchor.starts_with(&self.host) => {
-                let Some((slot, actions)) = self.menu.take() else { return false };
+                let Some((slot, actions)) = self.menu_levels.pick(app, self.menu.take()) else { return false };
                 let Some(action) = actions.get(*index).cloned() else { return true };
                 if let Action::Option(param, value) = action {
                     let index = [e, p, l, slot.unwrap_or(0) as i32];
@@ -1053,7 +1085,8 @@ impl FxPanel {
                 let Some(c) = app.ctrl(path) else { return false };
                 let paste = dreist_gui::menu::item("Paste", effect_clipboard().is_some());
                 if name == "AddButton" && c.class == "CtrlButton" {
-                    self.open_menu(app, path, None, vec![(paste, Action::EffectPaste)]);
+                    let slot = self.empty_slot(app, path);
+                    self.open_menu(app, path, slot, vec![(paste, Action::EffectPaste)]);
                     return true;
                 }
                 let interactive = matches!(c.class.as_str(), "CtrlButton" | "CtrlKnob" | "CtrlPopupButton" | "CtrlTransmodKnob" | "CtrlPolyPlot");
@@ -1094,7 +1127,8 @@ impl FxPanel {
                 return true;
             }
             UiEvent::Clicked { path, name, .. } if path.starts_with(&self.host) && name == "AddButton" => {
-                self.open_menu(app, path, None, Self::categories());
+                let slot = self.empty_slot(app, path);
+                self.open_menu(app, path, slot, Self::categories());
                 return true;
             }
             UiEvent::Clicked { path, name, .. } if matches!(name.as_str(), "EffectTypeCombo" | "LastPresetButton" | "NextPresetButton") => {

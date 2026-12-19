@@ -207,12 +207,16 @@ pub struct Editor {
     /// "Reset all engines" confirmation; the engine being renamed.
     engine_menu: Option<(Vec<usize>, usize, Vec<EngineAction>)>,
     engine_rename: Option<usize>,
+    /// When the undo / redo popup showed.
+    undo_popup: Option<std::time::Instant>,
     /// An open pad bank menu: the button and its bank.
     bank_menu: Option<(Vec<usize>, usize)>,
     /// A typed knob edit in progress: the knob, its id and the conversion.
     knob_edit: Option<(Vec<usize>, String, i32, dreist_formats::params::Curve)>,
     /// The open File menu level (main menu or a submenu) and its actions.
     file_menu: Option<Vec<FileAction>>,
+    /// The file menus a sub menu cascades from.
+    file_levels: dreist_gui::menu::Cascade<Vec<FileAction>>,
     /// Last file per part type and engine ([re:4196af] dialog paths): what
     /// "Save Engine" / "Save Kit" / … write to without asking.
     part_paths: std::collections::HashMap<(&'static str, usize), std::path::PathBuf>,
@@ -363,6 +367,7 @@ impl Editor {
             passive: true,
             ..Ctrl::default()
         });
+        root.children.push(editor::undo_popup::overlay());
         let slicer = slicer::Slicer::build(&mut skin, &mut root)?;
         let modals = modal::Modals::build(&mut skin, &mut root)?;
         let filefind = filefind::FileFind::build(&mut skin, &mut root)?;
@@ -382,9 +387,11 @@ impl Editor {
             knob_menu: None,
             engine_menu: None,
             engine_rename: None,
+            undo_popup: None,
             bank_menu: None,
             knob_edit: None,
             file_menu: None,
+            file_levels: Default::default(),
             part_paths: Default::default(),
             drop_label: String::new(),
             external_drag: None,
