@@ -435,6 +435,7 @@ impl Editor {
         // notes in dreist_gui::v2ctl) and control-click as a right click
         // ([re:9e4f27]).
         ed.app.v2_controls = true;
+        ed.app.key_lists = &["BrowserFileList"];
         ed.app.ctrl_click_right = true;
         ed.app.ui_scale = (ed.modals.options.int("LastEditorScaleFactor", 100).clamp(50, 300) as f32) / 100.0;
         // Opening the editor: the window sizer; startup size [re:4aa577]:

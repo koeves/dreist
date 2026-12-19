@@ -27,7 +27,7 @@ use crate::{EditorError, err};
 
 pub const CATEGORIES: [&str; 6] = ["Content", "Places", "Drives", "Favourites", "Searches", "Shortlists"];
 const SOURCE_ROW: f32 = 25.0;
-const FILE_ROW: f32 = 18.0;
+pub(crate) const FILE_ROW: f32 = 18.0;
 /// The file list's name text left edge and sideways scroll step (px).
 const NAME_X: f32 = 22.0;
 const FILE_HSTEP: f32 = 20.0;
@@ -1887,6 +1887,12 @@ impl Browser {
         self.entries.iter().map(|e| e.path.clone()).collect()
     }
 
+    /// The selected row and the first one shown.
+    #[cfg(test)]
+    pub fn selected_rows(&self) -> (Option<usize>, usize) {
+        (self.selected, self.scroll)
+    }
+
     /// The names the list shows, in order.
     #[cfg(test)]
     pub fn shown_names(&self) -> Vec<String> {
@@ -2341,9 +2347,13 @@ impl Browser {
                 "NextFileButton" | "PrevFileButton" => {
                     let n = self.entries.len();
                     if n > 0 {
-                        let cur = self.selected.unwrap_or(0);
-                        let i = if name == "NextFileButton" { (cur + 1).min(n - 1) } else { cur.saturating_sub(1) };
+                        let i = match self.selected {
+                            None => 0,
+                            Some(cur) if name == "NextFileButton" => (cur + 1).min(n - 1),
+                            Some(cur) => cur.saturating_sub(1),
+                        };
                         self.selected = Some(i);
+                        self.show_row(app, i);
                         let en = &self.entries[i];
                         if (self.auto_load || self.preview_mode || self.slices(en)) && !en.dir {
                             self.open(i, model, out);
@@ -2631,6 +2641,16 @@ impl Browser {
     pub fn scroll_by(&mut self, rows: i32) {
         let max = self.entries.len().saturating_sub(1);
         self.scroll = (self.scroll as i32 + rows).clamp(0, max as i32) as usize;
+    }
+
+    /// Scroll the file list as far as row `i` needs to show whole.
+    fn show_row(&mut self, app: &App, i: usize) {
+        fn height(c: &Ctrl) -> Option<i32> {
+            if c.overload == "BrowserFileList" { Some(c.rect.h) } else { c.children.iter().find_map(height) }
+        }
+        let h = app.ctrl(&self.page).and_then(height).unwrap_or(0);
+        let rows = ((h as f32 / FILE_ROW) as usize).max(1);
+        self.scroll = self.scroll.clamp((i + 1).saturating_sub(rows), i);
     }
 }
 
