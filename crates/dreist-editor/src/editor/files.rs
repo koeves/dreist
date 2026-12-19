@@ -35,7 +35,7 @@ impl Editor {
                 false
             }
             UiEvent::MenuSelected { anchor, name, index } if name == "LoadButton" => {
-                let Some(actions) = self.file_menu.take() else { return false };
+                let Some(actions) = self.file_levels.pick(&self.app, self.file_menu.take()) else { return false };
                 let action = actions.get(*index).cloned().unwrap_or(FileAction::None);
                 self.file_action(anchor, action)
             }

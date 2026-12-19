@@ -3,7 +3,7 @@ editor-tab-1 4d851bfffa05d567
 editor-tab-2 57b02b8d8d4c79e4
 editor-tab-3 f514e67a6cd63a8b
 editor-tab-4 75fae34f2e9b9a3c
-editor-tab-5 9f5ebea74bf958b4
+editor-tab-5 e59de370950bfd74
 editor-tab-6 c78a92eed9eacfcb
 main 5c592fe7ff6ce8d2
 modal-about c19b160444d5ab45
@@ -17,7 +17,7 @@ resized-tab-1 79aaf10682ab8b0e
 resized-tab-2 1c8076f46ce9b3c2
 resized-tab-3 bc5979e12ebf49b3
 resized-tab-4 b0c7cffb08d2eb54
-resized-tab-5 4840d52982f8a43d
+resized-tab-5 1f26ca22778b49bd
 resized-tab-6 447bac1e95c65000
 sampler-pads 205ef26341c0fbde
 size-1150x650-tab-0-normal 9c1f6344fe3ffb9d
@@ -30,8 +30,8 @@ size-1150x650-tab-3-normal 04e65f07ec9132ff
 size-1150x650-tab-3-sampler e6378ea275d402db
 size-1150x650-tab-4-normal d8b6204bf21a5907
 size-1150x650-tab-4-sampler 4f3f2d55eace9da3
-size-1150x650-tab-5-normal 6bdd8c5d96757c18
-size-1150x650-tab-5-sampler 3fac35837ac75534
+size-1150x650-tab-5-normal 738baaa0044c3cf8
+size-1150x650-tab-5-sampler 6ed7c18db790c014
 size-1150x650-tab-6-normal 8c3513b003767546
 size-1150x650-tab-6-sampler 00c83539f75f3976
 size-1351x879-tab-0-normal 96d77270b666ad66
@@ -44,8 +44,8 @@ size-1351x879-tab-3-normal 2d8114fd1115d948
 size-1351x879-tab-3-sampler c7e53d12edd83094
 size-1351x879-tab-4-normal 9bad274e12fb527b
 size-1351x879-tab-4-sampler aacacfb351528d0f
-size-1351x879-tab-5-normal af46dd0afe4b9306
-size-1351x879-tab-5-sampler b3f29621dcec2856
+size-1351x879-tab-5-normal 81f88e9403b78ee6
+size-1351x879-tab-5-sampler f29d0bd7ddf3ff36
 size-1351x879-tab-6-normal 94204c326db2805f
 size-1351x879-tab-6-sampler 4825bbf4c27fbaab
 size-1400x850-tab-0-normal 5c592fe7ff6ce8d2
@@ -58,8 +58,8 @@ size-1400x850-tab-3-normal f514e67a6cd63a8b
 size-1400x850-tab-3-sampler 94c64c902565d373
 size-1400x850-tab-4-normal 75fae34f2e9b9a3c
 size-1400x850-tab-4-sampler 3d7d7c115a0cd1b4
-size-1400x850-tab-5-normal 9f5ebea74bf958b4
-size-1400x850-tab-5-sampler 7ddfcd1fd1b34e8c
+size-1400x850-tab-5-normal e59de370950bfd74
+size-1400x850-tab-5-sampler 05a6673ca6fc5acc
 size-1400x850-tab-6-normal c78a92eed9eacfcb
 size-1400x850-tab-6-sampler 215a2e303c6d3133
 size-1920x1200-tab-0-normal 09409b00be535612
@@ -72,8 +72,8 @@ size-1920x1200-tab-3-normal 6f6b3464adfbd79f
 size-1920x1200-tab-3-sampler dcba5f15eef9b30b
 size-1920x1200-tab-4-normal 39d6fee6e14965fd
 size-1920x1200-tab-4-sampler 49f61da495d43ed5
-size-1920x1200-tab-5-normal e68d0b71e8278631
-size-1920x1200-tab-5-sampler 9b43f9c6e91f3d31
+size-1920x1200-tab-5-normal a8d7bf12e72b74b1
+size-1920x1200-tab-5-sampler b1eea69ee58102b1
 size-1920x1200-tab-6-normal 09278b4d22b1b0cf
 size-1920x1200-tab-6-sampler 3800b4a35d0b607b
 transmod 5584dec7367f6918
