@@ -11,6 +11,7 @@
 //! kits replace the selected engine's pads and audio files the selected
 //! layer's sample, as document edits followed by `Command::Rebuild`.
 
+use dreist_engine::rex::is_sample;
 use std::path::{Path, PathBuf};
 
 use dreist_formats::Node;
@@ -474,12 +475,6 @@ enum FileAction {
 
 /// [re:5e37a7]: a [re:233db2] file
 /// ("No slice") in a folder stops browser slicing there.
-/// A sample the browser previews, slices and loads: an audio file or a
-/// REX loop (decoded through the REX library, [re:c0f57c]).
-fn is_sample(path: &Path) -> bool {
-    path.extension().is_some_and(|e| dreist_engine::audio::is_supported(&e.to_string_lossy())) || dreist_engine::rex::is_rex(path)
-}
-
 pub fn slicing_allowed(dir: &Path) -> bool {
     !dir.join(dreist_formats::legacy::NOSLICE_FILE).exists()
 }
