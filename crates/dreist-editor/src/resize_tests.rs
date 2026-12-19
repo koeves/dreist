@@ -497,3 +497,32 @@ fn scrolled_views_follow_live_resizes() {
         assert!(n <= 4, "{what}: {n} pixels off (worst by {worst} in {at:?}), splitters {s:?}");
     }
 }
+
+/// Making the window the smallest size, at once or by its corner, leaves
+/// every panel open wherever the splitters were dragged, and growing it
+/// back brings the dragged layout back.
+#[test]
+fn the_smallest_window_keeps_every_panel_open() {
+    let (w, h) = dreist_gui::app::MIN_WINDOW;
+    for (tall, main, pads) in [(1100, 190, 590), (1100, 400, 700), (850, 190, 346), (850, 372, 518), (1000, 528, 600)] {
+        for corner in [false, true] {
+            let Some(mut ed) = opened(&layout((1600, tall), &[]), 0, false) else { return };
+            drag_split(&mut ed, "mainSplitAS", main);
+            drag_split(&mut ed, "padSplitterAS", pads);
+            let before = splits(&ed);
+            if corner {
+                drag_sizer(&mut ed, w, h);
+            }
+            resize(&mut ed, w, h);
+            for (key, p) in splits(&ed) {
+                let path = splitter(&ed, key);
+                let c = ed.app.ctrl(&path).unwrap();
+                let total = if dreist_gui::splitter::vertical(c) { c.rect.h } else { c.rect.w } - dreist_gui::splitter::dim(c);
+                let (min0, min1) = (c.attr_i32("intMinSize0", 0), c.attr_i32("intMinSize1", 0));
+                assert!(p >= min0 && total - p >= min1.min(total - min0), "{key} at {p} of {total}, dragged to {main}/{pads} at {tall}, corner {corner}");
+            }
+            resize(&mut ed, 1600, tall);
+            assert_eq!(splits(&ed), before, "grown back");
+        }
+    }
+}
