@@ -61,6 +61,12 @@ pub enum Dialog {
     OpenProject,
     SaveProject,
     ExportAudio,
+    /// Pattern menu › Export as audio: the file name offered (without
+    /// extension) and the folder to start in.
+    ExportPattern {
+        name: String,
+        start: std::path::PathBuf,
+    },
     /// Missing files: Auto Find start folder.
     ChooseFolder,
     /// Source list › Export to folder ([re:24982a]): the
@@ -187,6 +193,8 @@ pub struct Editor {
     pub closing: bool,
     /// Files being dragged in from outside the window.
     pub(crate) external_drag: Option<Vec<std::path::PathBuf>>,
+    /// The host's sample rate, for audio dragged out of the window.
+    pub session_rate: f32,
     /// Pattern key / engine selector drop highlights.
     pub(crate) drop_hl: dragdrop::DropHighlights,
     /// Root size from the skin ([re:93103c]) and the
@@ -395,6 +403,7 @@ impl Editor {
             part_paths: Default::default(),
             drop_label: String::new(),
             external_drag: None,
+            session_rate: 44100.0,
             drop_hl: Default::default(),
             window_size: ((0, 0), (0, 0)),
             model,

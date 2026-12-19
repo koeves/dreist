@@ -69,6 +69,12 @@ pub fn native_dialogs() -> crate::DialogFn {
             rfd::FileDialog::new().add_filter(format!("{} project", crate::product()), &[ext]).set_file_name(format!("Untitled.{ext}")).save_file()
         }
         crate::Dialog::ExportAudio => rfd::FileDialog::new().add_filter("WAV audio", &["wav"]).set_file_name("Export.wav").save_file(),
+        crate::Dialog::ExportPattern { name, start } => rfd::FileDialog::new()
+            .set_title("Please select the location to export to")
+            .add_filter("WAV audio", &["wav"])
+            .set_directory(start_dir(start))
+            .set_file_name(format!("{name}.wav"))
+            .save_file(),
         crate::Dialog::SaveSample(name) => rfd::FileDialog::new()
             .set_title("Please select the location to save to")
             .add_filter("Sample files", &["wav"])
