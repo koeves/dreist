@@ -1416,7 +1416,7 @@ fn clear_layer(model: &mut Model, e: usize, p: usize, l: usize) {
 /// its envelopes to the region; `name` (if any) names the layer.
 #[allow(clippy::too_many_arguments)]
 fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0: u32, s1: u32, frames: u32, sr: f32, name: &str) -> bool {
-    if !crate::browser::load_sample_into_layer(model, e, p, l, file) {
+    if !crate::browser::load_file_into_layer(model, e, p, l, file) {
         return false;
     }
     let layer = model.layer_mut(e, p, l);
@@ -1435,7 +1435,7 @@ fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0:
 }
 
 /// The path (below `c`) of the first control with this overload.
-fn by_overload(c: &Ctrl, overload: &str) -> Option<Vec<usize>> {
+pub(crate) fn by_overload(c: &Ctrl, overload: &str) -> Option<Vec<usize>> {
     c.children.iter().enumerate().find_map(|(i, k)| if k.overload == overload { Some(vec![i]) } else { by_overload(k, overload).map(|p| [vec![i], p].concat()) })
 }
 
@@ -1449,6 +1449,19 @@ mod tests {
         assert_eq!(zoom_view(25.0, 50.0, 100.0, 1000, 0.064), (250, 750));
         // Narrower than the minimum, past the end: clamped.
         assert_eq!(zoom_view(99.0, 1.0, 100.0, 1000, 0.064), (936, 1000));
+    }
+
+    /// Dreist #286: a slice's markers are places in the loop the slicer
+    /// shows, so the pads load that one and not the in-time version.
+    #[test]
+    fn rex_slices_load_the_loop_they_were_cut_from() {
+        let mut m = Model::new(crate::project::new_document());
+        let file = Path::new("/loops/a.rx2");
+        assert!(load_region(&mut m, 0, 3, 0, file, 100, 200, 1000, 44100.0, "a 1"));
+        assert_eq!(m.layer_node(0, 3, 0).and_then(|n| n.attr("AudioFileName")), file.to_str());
+        assert_eq!(m.pad_name(0, 3).as_deref(), Some("P4 a"));
+        assert!(crate::browser::load_sample_into_layer(&mut m, 0, 4, 0, file));
+        assert_eq!(m.layer_node(0, 4, 0).and_then(|n| n.attr("AudioFileName")), Some("/loops/a.rx2.truncated"));
     }
 
     fn blank() -> Slicer {

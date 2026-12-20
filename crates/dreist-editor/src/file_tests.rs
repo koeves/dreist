@@ -101,3 +101,59 @@ fn the_file_list_scrolls_by_its_bar() {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+/// Dreist #282: a new project has no engines in its document yet; the pad
+/// mode picked there stays.
+#[test]
+fn the_pad_mode_can_be_picked_in_a_new_project() {
+    let Some(mut ed) = editor() else { return };
+    let anchor = ed.app.root.path_of("PadMode").unwrap();
+    for (i, want) in [(1, dreist_engine::live::PadMode::Chromatic), (2, dreist_engine::live::PadMode::Velocity)] {
+        ed.handle(&UiEvent::MenuSelected { anchor: anchor.clone(), name: "PadMode".into(), index: i });
+        assert_eq!(ed.model.pad_mode(ed.model.engine), want);
+    }
+}
+
+/// Dreist #283: a press on the path opens that folder.
+#[test]
+fn the_path_opens_its_folders() {
+    let Some(mut ed) = editor() else { return };
+    let dir = folder("path-nav");
+    let sub = dir.join("one/two");
+    std::fs::create_dir_all(&sub).unwrap();
+    dreist_engine::write_wav(&dir.join("one/here.wav"), 44100, &[0.0; 64], &[0.0; 64]).unwrap();
+    ed.browser.as_mut().unwrap().browse(sub.clone());
+    ed.sync();
+    ed.render_frame(1.0);
+    let nav = crate::slicer::by_overload(&ed.app.root, "BrowserPathNavigator").unwrap();
+    let b = ed.browser.as_ref().unwrap();
+    let x = (0..400).map(|x| x as f32).find(|&x| b.nav_button_at(x).is_some_and(|n| n.label == "one")).expect("the folder's button") + 3.0;
+    for kind in [MouseKind::Down, MouseKind::Up] {
+        ed.handle(&UiEvent::Mouse { path: nav.clone(), overload: "BrowserPathNavigator".into(), kind, x, y: 5.0 });
+    }
+    assert!(ed.browser.as_ref().unwrap().entry_paths().contains(&dir.join("one/here.wav")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Dreist #285: the sixth layer mode is in the menu and stays picked.
+#[test]
+fn the_random_mode_without_repeats_can_be_picked() {
+    let Some(mut ed) = editor() else { return };
+    let combo = ed.app.root.path_of("SelModeCombo").unwrap();
+    ed.handle(&UiEvent::Clicked { path: combo.clone(), name: "SelModeCombo".into(), id: 0, on: true });
+    assert_eq!(ed.app.menu.as_ref().and_then(|m| m.items.get(5).cloned()).as_deref(), Some("Random (avoid previous)"));
+    ed.handle(&UiEvent::MenuSelected { anchor: combo.clone(), name: "SelModeCombo".into(), index: 5 });
+    ed.sync();
+    assert_eq!(ed.app.ctrl(&combo).unwrap().text, "Random (avoid previous)");
+}
+
+/// Patterns picked and copied in a new project, as Dreist #282.
+#[test]
+fn patterns_can_be_picked_in_a_new_project() {
+    let mut m = Model::new(project::new_document());
+    pattern::set_current_pattern(&mut m.doc, 0, 3);
+    assert_eq!(m.current_pattern(0), 3);
+    let mut m = Model::new(project::new_document());
+    assert_eq!(pattern::copy_to_next(&mut m, 0), Some(1));
+    assert_eq!(m.current_pattern(0), 1);
+}
