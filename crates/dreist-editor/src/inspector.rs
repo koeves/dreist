@@ -784,7 +784,7 @@ impl Inspector {
                         // release's auto zoom).
                         let at = f as f32 / span;
                         if at < v0 || at > v0 + vl {
-                            self.view = widen_view(self.view, at);
+                            self.view = crate::zoomslider::widen(self.view, at);
                             if let (0, Some((e, p, l, f))) = (self.zoom_mode, &self.zoom_key) {
                                 self.zoom_memory.insert((*e, *p, *l), (f.clone(), self.view));
                             }
@@ -1416,14 +1416,6 @@ fn display_span(frames: u32, rate: f32, start: u32, end: u32, t: &EnvTimes, free
     (frames as f32).max(len).max(freeze.unwrap_or(-1.0))
 }
 
-/// The view (start, size) widened to reach `at` (a fraction of the
-/// display span), within 0..1.
-fn widen_view((v0, vl): (f32, f32), at: f32) -> (f32, f32) {
-    let at = at.clamp(0.0, 1.0);
-    let (a, b) = (v0.min(at), (v0 + vl).max(at).min(1.0));
-    (a, (b - a).max(vl.min(1.0 - a)))
-}
-
 /// A view (start, size) in fractions of the file as fractions of the
 /// display span (`k` = file / span).
 fn scale_view(v: (f32, f32), k: f32) -> (f32, f32) {
@@ -1566,50 +1558,7 @@ fn envelope_points(model: &Model, e: usize, p: usize, l: usize, amp: bool, mode:
         decay_curve: lp(LP::AmpEnvDecayCurve, LP::FreeEnvDecayCurve),
         release_curve: lp(LP::AmpEnvReleaseCurve, LP::FreeEnvReleaseCurve),
     };
-    // Length-bound envelope: the AHR envelope laid over the played
-    // part (start..end marker).
-    if mode == "OneShotLengthBound" {
-        let n = 600u32;
-        let mut env = dreist_dsp::envelope::AhrEnvelope::default();
-        env.initialize(&params, n, 1, 1.0);
-        env.note_on();
-        let mut buf = vec![0.0f32; n as usize + 1];
-        env.process(&mut buf);
-        let span = (end_t - start_t).max(1e-6);
-        return buf.iter().enumerate().map(|(i, v)| (start_t + span * i as f32 / n as f32, *v)).collect();
-    }
-    let p4 = |x: f32| x * x * x * x;
-    let (a, d, hold, r) = (p4(params.attack) * 10.0, p4(params.decay) * 10.0, p4(params.hold) * 60.0, p4(params.release) * 15.0);
-    let gated = matches!(mode, "Gated" | "Looping");
-    let sustain_end = if gated { (start_t + a + d).max(end_t) - start_t } else { a + d + hold };
-    let total = (sustain_end + r).max(1e-3);
-    // Run the envelope finely enough that its 4-sample minimum attack and
-    // whole-sample segment lengths stay far below a pixel (#197), then keep
-    // about 600 points plus every corner.
-    let steps = 600usize;
-    let sr = (steps as f32 / total).max(1000.0).min(200_000.0 / total);
-    let n = (total * sr).ceil() as usize;
-    let mut env = dreist_dsp::envelope::Envelope::new(sr);
-    env.initialize(&params, !gated, 1.0);
-    env.note_on();
-    let mut buf = vec![0.0f32; n + 1];
-    let off = gated.then(|| ((sustain_end * sr).ceil() as usize).clamp(1, n));
-    match off {
-        Some(k) => {
-            env.process(&mut buf[..k]);
-            env.note_off();
-            env.process(&mut buf[k..]);
-        }
-        None => {
-            env.process(&mut buf);
-        }
-    }
-    let ai = (a * sr).floor().max(4.0) as usize;
-    let di = ai + (d * sr).floor() as usize;
-    let corners = [Some(ai), Some(di), (!gated).then(|| (di as f32 + hold * sr).ceil() as usize), off];
-    let stride = (n / steps).max(1);
-    let corner = |i: usize| corners.iter().flatten().any(|&c| i + 1 >= c && i <= c);
-    buf.iter().enumerate().filter(|&(i, _)| i % stride == 0 || i == n || corner(i)).map(|(i, v)| (start_t + i as f32 / sr, *v)).collect()
+    dreist_editor_core::envcurve::points(&params, mode, start_t, end_t)
 }
 
 /// Sampling mode: the whole take fills the display (the take's start and
@@ -1681,37 +1630,7 @@ mod tests {
         assert_eq!(env_drag_values(&model, 0, 0, 0, true, 1, (true, true), &g, 125.0, 25.0, true).len(), 1);
     }
 
-    /// #197: with a long hold or release the drawn attack still peaks
-    /// where its handle sits.
-    #[test]
-    fn envelope_curve_meets_the_attack_handle() {
-        use dreist_formats::Node;
-        for (mode, attack, hold, release) in [("OneShot", 0.3f32, 1.0f32, 0.8f32), ("OneShot", 0.5, 0.9, 1.0), ("Gated", 0.3, 0.0, 1.0), ("OneShot", 0.6, 0.0, 0.0)] {
-            let mut doc = Node::new("root", None);
-            let mut eng = Node::new("Engine", Some("Engine0"));
-            let mut pad = Node::new("Pad", Some("Pad0"));
-            let mut l = Node::new("Layer", Some("Layer0"));
-            l.set("AmpEnvAttack", attack).set("AmpEnvDecay", 0.5).set("AmpEnvSustain", 0.5).set("AmpEnvHold", hold).set("AmpEnvRelease", release);
-            pad.children.push(l);
-            eng.children.push(pad);
-            doc.children.push(eng);
-            let model = Model::new(doc);
-            let pts = envelope_points(&model, 0, 0, 0, true, mode, 1.0, 40.0);
-            let a = attack.powi(4) * 10.0;
-            let peak = pts.iter().find(|p| p.1 >= 1.0).expect("the curve reaches the peak").0 - 1.0;
-            assert!((peak - a).abs() < 0.01, "{mode} attack {attack}: peak at {peak} s, handle at {a} s");
-            assert!(pts.len() < 700, "{}", pts.len());
-        }
-    }
-
     use super::*;
-
-    #[test]
-    fn widen_view_reaches_the_marker() {
-        assert_eq!(widen_view((0.2, 0.3), 0.8), (0.2, 0.6));
-        assert_eq!(widen_view((0.5, 0.25), 0.1), (0.1, 0.65));
-        assert_eq!(widen_view((0.5, 0.5), 1.5), (0.5, 0.5));
-    }
 
     #[test]
     fn display_span_fits_the_envelopes() {

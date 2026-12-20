@@ -115,8 +115,10 @@ def source_bar():
     """The modulation source buttons plus the four macro knobs."""
     bw, gap = 30, 2
     W, H = 1150, 35
+    # The boxes share their width out to their children, so the buttons
+    # widen with the window.
     box = dict(style="InvisibleStyle", optIsVertical=False, intLeftSpacing=0, intRightSpacing=0,
-               intTopSpacing=0, intBottomSpacing=0)
+               intTopSpacing=0, intBottomSpacing=0, optShareOut=True)
     srcs = [N("Button", f"Src{i + 1}", (i * (bw + gap), 0, bw, 20), style="TransmodButtonStyle", text=t)
             for i, t in enumerate(SOURCES)]
     flash = [N("Button", f"FlashSrc{i + 1}", (i * (bw + gap), 0, bw, 20), style="TransmodFlashButtonStyle")
@@ -127,16 +129,15 @@ def source_bar():
         N("LayoutBox", None, (45, 7, 915, 20), pin="lrm", kids=srcs, **box),
         N("LayoutBox", None, (45, 28, 915, 3), pin="lr", kids=flash, **box),
     ])
+    mw, right_w = 46, 190
     macros = []
     for i in range(4):
-        macros.append(N("Labeller", None, (i * 45, 0, 43, H), style="SmallControlLabellerStyle", enumTextPosition="Below",
+        macros.append(N("Labeller", None, (i * (mw + gap), 0, mw, H), style="SmallControlLabellerStyle", enumTextPosition="Below",
                         intTextOffset=-1, kids=[
-                            N("Knob", f"Macro{i}", (11, 1, 20, 20), pin="ct", displayName=f"Macro {i + 1}",
+                            N("Knob", f"Macro{i}", (13, 1, 20, 20), pin="ct", displayName=f"Macro {i + 1}",
                               style="AltKnobStyle", realDialThickness=0.3)]))
-    # From x 960 (not 970) the four macros (178 px) still fit in the
-    # smallest window, where this panel is 1140 wide: the last one lost
-    # 8 px there.
-    right = N("LayoutBox", None, (960, 0, 190, H), pin="lrtb", kids=macros, **box)
+    # The macros stay at the right edge at every width.
+    right = N("LayoutBox", None, (W - right_w, 0, right_w, H), pin="rtb", kids=macros, **box)
     return N("Panel", "TransmodSelectPanel", (0, 0, W, H), pin="lrtb", style="InvisibleStyle", kids=[left, right])
 
 

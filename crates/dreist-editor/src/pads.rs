@@ -497,12 +497,9 @@ impl Pads {
     /// (unless already flashing). Returns whether a pad changed.
     pub fn animate(&mut self, app: &mut App, model: &Model) -> bool {
         let e = model.engine;
-        if model.pad_mode(e) == PadMode::X0x && model.pattern_power(e) {
-            if let Some(pos) = model.steps[e] {
-                let pat = model.pattern(e, model.current_pattern(e));
-                let len = pat.tracks.get(model.pad[e]).map(|t| t.length.max(1)).unwrap_or(pat.steps).max(1) as usize;
-                let step = pos as usize % len;
-                if let Some(f) = self.flash.get_mut(step) {
+        if model.steps[e].is_some() && model.pad_mode(e) == PadMode::X0x && model.pattern_power(e) {
+            if let Some(step) = model.track_step(e, model.pad[e], &model.pattern(e, model.current_pattern(e))) {
+                if let Some(f) = self.flash.get_mut(step as usize) {
                     f.flash_if_idle();
                 }
             }

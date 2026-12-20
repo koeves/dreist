@@ -2,6 +2,7 @@
 //! load progress, sampler takes, scene / retro / song-recording events, MIDI
 //! in, automated parameters and binding messages.
 
+use crate::pattern::Playhead;
 use crate::*;
 
 impl Editor {
@@ -96,17 +97,26 @@ impl Editor {
     /// that draw it; a new step or song position only moves the pattern
     /// grid's and song body's playheads, so only those repaint.
     pub fn set_playback(&mut self, playing: bool, steps: [Option<u32>; 8], song_pos: Option<f64>) {
+        self.set_playback_at(playing, steps, &[], song_pos);
+    }
+
+    /// [`Editor::set_playback`] with the step each engine's tracks are on
+    /// (`Engine::track_steps`), for tracks shorter than their pattern.
+    pub fn set_playback_at(&mut self, playing: bool, steps: [Option<u32>; 8], tracks: &[[u32; 64]], song_pos: Option<f64>) {
         if self.model.playing != playing {
             self.model.playing = playing;
             self.repaint_drawn();
         }
         let e = self.model.engine;
-        let (old_step, new_step) = (self.model.steps[e], steps[e]);
+        let old_at = Playhead::of(&self.model, e);
         // Only the shown engine's position is drawn (the pattern grid).
-        let grid = old_step != new_step;
         let song = self.model.song_pos != song_pos;
         let (old_pos, new_pos) = (self.model.song_pos, song_pos);
         self.model.steps = steps;
+        self.model.track_steps.clear();
+        self.model.track_steps.extend_from_slice(tracks);
+        let new_at = Playhead::of(&self.model, e);
+        let grid = old_at != new_at;
         self.model.song_pos = song_pos;
         if !(grid || song) {
             return;
@@ -127,7 +137,7 @@ impl Editor {
         // The song body: the old and new position lines only.
         let lines: Option<Vec<f32>> = self.song.as_ref().and_then(|sg| [old_pos, new_pos].iter().flatten().map(|&p| sg.playhead_x(p)).collect());
         let mut rects = Vec::new();
-        let cols = |c: &Ctrl| self.pattern.as_ref().map(|pp| pp.position_columns(&self.model, c, old_step, new_step));
+        let cols = |c: &Ctrl| self.pattern.as_ref().map(|pp| pp.position_columns(&self.model, c, &old_at, &new_at));
         type Cols<'a> = &'a dyn Fn(&Ctrl) -> Option<Vec<(f32, f32)>>;
         #[allow(clippy::too_many_arguments)]
         fn walk(c: &Ctrl, ox: i32, oy: i32, grid: bool, song: bool, lines: &Option<Vec<f32>>, cols: Cols, out: &mut Vec<dreist_gui::Rect>) {

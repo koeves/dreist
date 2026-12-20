@@ -509,6 +509,11 @@ impl Plugin for DreistPlugin {
             for (e, st) in s.steps.iter_mut().enumerate() {
                 *st = engine.current_step(e);
             }
+            for (e, at) in s.track_steps.0.iter_mut().enumerate() {
+                if let Some(steps) = engine.track_steps(e) {
+                    *at = *steps;
+                }
+            }
             s.seq_steps = Some(engine.seq_steps());
             // The values the editor's modulation marks show (filled in
             // place, no allocation).
@@ -638,6 +643,8 @@ impl ClapPlugin for DreistPlugin {
 impl Vst3Plugin for DreistPlugin {
     const VST3_CLASS_ID: [u8; 16] = *b"DreistRsDrumSmp1";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum, Vst3SubCategory::Sampler];
+    /// Studio One routes no kAux output buses: there the sub outputs are main buses.
+    const VST3_AUX_OUTPUTS_AS_MAIN: bool = true;
 }
 
 nih_export_clap!(DreistPlugin);

@@ -26,6 +26,7 @@ Dreist is a drum sampler, step sequencer and performance instrument: a Rust rebu
 - **Opens**: Geist2 `.geist` projects, kits and patterns.
 - **Saves**: its own `.dreist` family (`.dreist`, `.dreistkit`, ...) in Geist2's XML.
 - **Runs as**: VST3, CLAP and a standalone app on macOS, Windows and Linux, plus an Audio Unit (AUv2) on macOS for Logic Pro.
+- **Patterns in your DAW**: drag a pattern out as MIDI, or with Alt held as audio.
 
 ## Install
 

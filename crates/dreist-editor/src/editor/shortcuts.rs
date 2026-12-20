@@ -19,8 +19,18 @@ impl Editor {
     /// the pattern / song editors) are left to the panels.
     pub(crate) fn accelerator(&mut self, key: &str, mods: accel::Mods) -> bool {
         let o = &self.modals.options;
-        let Some(e) = accel::lookup(key, mods, o.bool("RespondToKeyboard", true), o.bool("RespondToExtendedKeyboard", false), self.menu_bar) else { return false };
-        if e.id == 0x18 || (matches!(key, "left" | "right") && self.model.editor_tab == 0 && self.pattern.as_ref().is_some_and(|p| p.has_selection())) {
+        // The file list pressed last has the keys: Return opens a folder
+        // without the extended keyboard option, and Backspace leaves it.
+        let list = self.app.list_keys();
+        if list && key == "backspace" {
+            if !mods.any() && (self.menu_bar || o.bool("RespondToKeyboard", true)) {
+                self.accelerator_message(0x15b);
+            }
+            return true;
+        }
+        let extended = o.bool("RespondToExtendedKeyboard", false) || (list && key == "enter");
+        let Some(e) = accel::lookup(key, mods, o.bool("RespondToKeyboard", true), extended, self.menu_bar) else { return false };
+        if e.id == 0x18 || (matches!(key, "left" | "right") && !list && self.model.editor_tab == 0 && self.pattern.as_ref().is_some_and(|p| p.has_selection())) {
             return false;
         }
         self.run_action(e.action);
