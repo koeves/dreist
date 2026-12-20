@@ -1361,7 +1361,7 @@ impl Slicer {
                 }
                 let on = s.colour("PatternStepOnStyle", "colFill", Colour::rgba(0, 228, 161, 255));
                 for hit in &self.pattern.hits {
-                    let x = hit.step as f32 * cw + (hit.shift - 0.5) * cw;
+                    let x = hit_step(hit) * cw;
                     p.fill_rect(RectF::new(x + 1.0, hit.pad as f32 * rh + 1.0, (cw - 2.0).max(1.0), rh - 2.0), on);
                 }
                 true
@@ -1369,6 +1369,12 @@ impl Slicer {
             _ => false,
         }
     }
+}
+
+/// Where `hit` plays, in steps from the pattern's start.
+/// A full Shift is one step.
+fn hit_step(hit: &slice::SliceHit) -> f32 {
+    hit.step as f32 + (hit.shift - 0.5) * 2.0
 }
 
 /// Frames shown for a zoom slider thumb at `x`, `w` wide, in a track `tw`
@@ -1541,6 +1547,20 @@ mod tests {
         assert!(s.slice_menu_action(0, 7));
         assert!(s.slices.is_empty());
         assert!(!s.slice_menu_action(0, 0), "stale menu on a removed slice");
+    }
+
+    /// The blocks of the pattern display stand where their slices start in
+    /// the loop, also between two steps.
+    #[test]
+    fn pattern_blocks_stand_where_the_slices_play() {
+        let starts = [0u32, 1_300, 2_400, 7_700, 14_900];
+        let slices: Vec<SlicePoint> = starts.iter().map(|&start| SlicePoint { start, pos: start as i32, locked: false, deleted: false, strength: 0.0, dyn_sense: 0.0, mean: 0.0, kind: 0 }).collect();
+        let p = slice::extract_pattern(&slices, 0, 16_000, 1.0, 0.0, false, false);
+        let at: Vec<f32> = p.hits.iter().map(hit_step).collect();
+        for (a, s) in at.iter().zip(starts) {
+            assert!((a - s as f32 / 1000.0).abs() < 1e-3, "{at:?}");
+        }
+        assert_eq!(at.len(), starts.len());
     }
 
     #[test]
