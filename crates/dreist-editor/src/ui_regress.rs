@@ -2241,3 +2241,16 @@ fn browser_keys_walk_the_file_list() {
     d.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Dreist #283: a folder on another drive keeps its drive. Here, as this
+/// suite is the one that runs on Windows.
+#[cfg(windows)]
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn the_browser_path_keeps_its_drive() {
+    let mut ed = Editor::new(dreist_gui::skin::default_theme(), Model::new(crate::project::new_document())).expect("editor");
+    let b = ed.browser.as_mut().expect("browser");
+    b.browse("D:\\Loops\\Breaks".into());
+    assert_eq!(b.nav_target(0), Some("D:\\Loops".into()));
+    assert_eq!(b.nav_target(1), Some("D:\\Loops\\Breaks".into()));
+}
