@@ -18,10 +18,12 @@ pub fn effect_menu(c: usize) -> Vec<usize> {
     dreist_formats::params::effect_menu(c)
 }
 
-/// A document file's root element (the editor's part loads); `None` when
-/// it cannot be read.
+/// A document file's root element (the editor's part loads), its older
+/// layers brought up to date; `None` when it cannot be read.
 pub fn read_document(path: &Path) -> Option<Node> {
-    Node::parse(&std::fs::read_to_string(path).ok()?).ok()
+    let mut root = Node::parse(&std::fs::read_to_string(path).ok()?).ok()?;
+    dreist_formats::legacy::upgrade_layers(&mut root);
+    Some(root)
 }
 
 /// A project to open and whether it was converted from another format (a
