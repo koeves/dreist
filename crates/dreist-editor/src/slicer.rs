@@ -325,6 +325,8 @@ impl Slicer {
         self.gesture = None;
         self.region_drag = None;
         self.drag_slice = None;
+        // Slicing again keeps the locked slices, which are the last file's.
+        self.slices.clear();
         self.timeline_beats = crate::timeline::beats_mode("Slicer");
         // The panel shows the analysis' tempo, bars and beats as they are;
         // Auto only links them when one is edited ([re:168d6a]).
