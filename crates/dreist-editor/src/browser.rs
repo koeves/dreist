@@ -31,6 +31,8 @@ pub(crate) const FILE_ROW: f32 = 18.0;
 /// The file list's name text left edge and sideways scroll step (px).
 const NAME_X: f32 = 22.0;
 const FILE_HSTEP: f32 = 20.0;
+/// The room a list's scroll bar takes at its edge (px).
+const BAR_W: f32 = 10.0;
 const ITEM_STYLE: &str = "BrowserListItemStyle";
 const SOURCE_STYLE: &str = "BrowserSourceListItemStyle";
 const LIST_STYLE: &str = "BrowserListViewStyle";
@@ -282,6 +284,20 @@ impl ListView {
 /// Back-button places kept.
 const HISTORY_KEPT: usize = 100;
 
+/// The browser's scroll bars: the source list's, the file list's and the
+/// sideways one under long file names.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Bar {
+    Sources,
+    Files,
+    Names,
+}
+
+/// The height of the file list under `c`.
+fn file_list_height(c: &Ctrl) -> Option<i32> {
+    if c.overload == "BrowserFileList" { Some(c.rect.h) } else { c.children.iter().find_map(file_list_height) }
+}
+
 /// How long a preview click waits for the decode before handing it to the
 /// next frames (a local one-shot decodes in a few milliseconds; a file
 /// still to be downloaded must not stall the editor). Tests wait longer, so
@@ -336,6 +352,11 @@ pub struct Browser {
     /// widest name of the listing (measured when first drawn).
     hscroll: std::cell::Cell<f32>,
     list_w: std::cell::Cell<f32>,
+    /// The file list's height (px).
+    list_h: std::cell::Cell<f32>,
+    /// The scroll bar being dragged and where its thumb is held (px from
+    /// the thumb's start).
+    bar: Option<(Bar, f32)>,
     name_w: std::cell::Cell<Option<f32>>,
     /// The source list's scroll offset and last drawn height (px).
     source_scroll: std::cell::Cell<f32>,
@@ -1092,6 +1113,8 @@ impl Browser {
             scroll: 0,
             hscroll: Default::default(),
             list_w: Default::default(),
+            list_h: Default::default(),
+            bar: None,
             name_w: Default::default(),
             source_scroll: Default::default(),
             source_view_h: Default::default(),
@@ -1907,6 +1930,9 @@ impl Browser {
     /// [re:fb6b2b]: the selected entries'
     /// paths. A drag ends any pending collapse of the selection.
     pub fn drag_items(&self) -> Vec<PathBuf> {
+        if self.bar.is_some() {
+            return Vec::new();
+        }
         self.selection().into_iter().filter_map(|i| self.entries.get(i)).map(|e| e.path.clone()).collect()
     }
 
@@ -1943,6 +1969,7 @@ impl Browser {
             }
         }
         let auto = self.auto_load;
+        self.list_h.set(app.ctrl(&self.page).and_then(file_list_height).unwrap_or(0) as f32);
         let Some(page) = app.ctrl_mut(&self.page) else { return };
         if let Some(b) = page.find_mut("AutoAllocateButton") {
             b.on = auto;
@@ -2120,7 +2147,7 @@ impl Browser {
                 match kind {
                     MouseKind::Down => {
                         let x = x + self.hscroll.get();
-                        let Some(&(k, ..)) = self.view.columns(self.content_w(w)).iter().find(|(_, cx, cw)| x >= *cx && x < cx + cw) else { return false };
+                        let Some(&(k, ..)) = self.view.columns(self.content_w(self.rows_w(w))).iter().find(|(_, cx, cw)| x >= *cx && x < cx + cw) else { return false };
                         self.view.click(k);
                         self.view.save();
                         self.arrange();
@@ -2168,6 +2195,28 @@ impl Browser {
                     self.menu_entry = None;
                 }
                 r
+            }
+            // The lists' scroll bars: a press on the thumb drags it, one
+            // beside it brings it there first.
+            UiEvent::Mouse { path, overload, kind: MouseKind::Down, x, y }
+                if matches!(overload.as_str(), "BrowserSourceList" | "BrowserFileList") && self.bar_at(app, path, overload, *x, *y).is_some() =>
+            {
+                let Some(bar) = self.bar_at(app, path, overload, *x, *y) else { return false };
+                let at = if bar == Bar::Names { *x } else { *y };
+                let (pos, len) = self.thumb(bar).unwrap_or_default();
+                let held = if (pos..pos + len).contains(&at) { at - pos } else { len * 0.5 };
+                self.bar = Some((bar, held));
+                self.drag_bar(bar, at - held);
+                true
+            }
+            UiEvent::Mouse { kind: MouseKind::Drag, x, y, .. } if self.bar.is_some() => {
+                let Some((bar, held)) = self.bar else { return false };
+                self.drag_bar(bar, if bar == Bar::Names { *x } else { *y } - held);
+                true
+            }
+            UiEvent::Mouse { kind: MouseKind::Up, .. } if self.bar.is_some() => {
+                self.bar = None;
+                true
             }
             // The source list scrolls a row per wheel line.
             UiEvent::Wheel { overload, dy, .. } if overload == "BrowserSourceList" => {
@@ -2434,10 +2483,7 @@ impl Browser {
                     }
                 }
                 // A thumb while the rows overflow (ScrollbarStyle).
-                let total = self.sources.len() as f32 * SOURCE_ROW;
-                if total > h && h > 0.0 {
-                    let th = (h * h / total).max(8.0);
-                    let ty = off / (total - h) * (h - th);
+                if let Some((ty, th)) = self.thumb(Bar::Sources) {
                     let col = s.colour("ScrollbarStyle", "colAltFill", text);
                     p.fill_rounded(RectF::new(w - 9.0, ty + 1.0, 7.0, th - 2.0), 3.0, [true; 4], col);
                 }
@@ -2454,6 +2500,8 @@ impl Browser {
                 let alt = s.bool(LIST_STYLE, "optColourAlternate", false).then(|| s.colour(LIST_STYLE, "colAltFill", Colour::WHITE));
                 let rows = (h / FILE_ROW) as usize + 1;
                 self.measure_names(p, &font);
+                self.list_h.set(h);
+                let w = self.rows_w(w);
                 self.list_w.set(w);
                 let off = self.clamp_hscroll(w);
                 let full = self.content_w(w);
@@ -2494,11 +2542,13 @@ impl Browser {
                     }
                 }
                 // A sideways thumb while the names overflow (ScrollbarStyle).
-                if full > w && w > 0.0 {
-                    let tw = (w * w / full).max(8.0);
-                    let tx = off / (full - w) * (w - tw);
-                    let col = s.colour("ScrollbarStyle", "colAltFill", text);
+                let col = s.colour("ScrollbarStyle", "colAltFill", text);
+                if let Some((tx, tw)) = self.thumb(Bar::Names) {
                     p.fill_rounded(RectF::new(tx + 1.0, h - 9.0, tw - 2.0, 7.0), 3.0, [true; 4], col);
+                }
+                // One beside the rows while the listing overflows.
+                if let Some((ty, th)) = self.thumb(Bar::Files) {
+                    p.fill_rounded(RectF::new(w + 1.0, ty + 1.0, 7.0, th - 2.0), 3.0, [true; 4], col);
                 }
                 true
             }
@@ -2512,7 +2562,7 @@ impl Browser {
                 p.line(0.0, h - 0.5, w, h - 0.5, border, 1.0);
                 self.measure_names(p, &font);
                 let off = self.hscroll.get();
-                for (k, cx, cw) in self.view.columns(self.content_w(w)) {
+                for (k, cx, cw) in self.view.columns(self.content_w(self.rows_w(w))) {
                     let cx = cx - off;
                     if cx > 0.0 {
                         p.line(cx + 0.5, 0.0, cx + 0.5, h, border, 1.0);
@@ -2643,12 +2693,60 @@ impl Browser {
         self.scroll = (self.scroll as i32 + rows).clamp(0, max as i32) as usize;
     }
 
+    /// The width left for the file rows in a list `w` wide: its scroll bar
+    /// stands beside them while the listing overflows.
+    fn rows_w(&self, w: f32) -> f32 {
+        let h = self.list_h.get();
+        if h > 0.0 && self.entries.len() as f32 * FILE_ROW > h { w - BAR_W } else { w }
+    }
+
+    /// What `bar` scrolls (px): the shown part, the whole and the offset.
+    fn bar_extent(&self, bar: Bar) -> (f32, f32, f32) {
+        match bar {
+            Bar::Sources => (self.source_view_h.get(), self.sources.len() as f32 * SOURCE_ROW, self.source_scroll.get()),
+            Bar::Files => (self.list_h.get(), self.entries.len() as f32 * FILE_ROW, self.scroll as f32 * FILE_ROW),
+            Bar::Names => (self.list_w.get(), self.content_w(self.list_w.get()), self.hscroll.get()),
+        }
+    }
+
+    /// A scroll bar's thumb (start, length); `None` while everything shows.
+    fn thumb(&self, bar: Bar) -> Option<(f32, f32)> {
+        let (view, total, off) = self.bar_extent(bar);
+        if total <= view || view <= 0.0 {
+            return None;
+        }
+        let len = (view * view / total).max(8.0);
+        Some(((off / (total - view)).min(1.0) * (view - len), len))
+    }
+
+    /// The scroll bar at (`x`, `y`) in the list at `path`.
+    fn bar_at(&self, app: &App, path: &[usize], overload: &str, x: f32, y: f32) -> Option<Bar> {
+        let r = app.ctrl(path)?.rect;
+        let (right, foot) = (x >= r.w as f32 - BAR_W, y >= r.h as f32 - BAR_W);
+        let bar = match overload {
+            "BrowserSourceList" if right => Bar::Sources,
+            "BrowserFileList" if right && self.thumb(Bar::Files).is_some() => Bar::Files,
+            "BrowserFileList" if foot => Bar::Names,
+            _ => return None,
+        };
+        self.thumb(bar).map(|_| bar)
+    }
+
+    /// Scroll so that `bar`'s thumb starts at `pos`.
+    fn drag_bar(&mut self, bar: Bar, pos: f32) {
+        let Some((_, len)) = self.thumb(bar) else { return };
+        let (view, total, _) = self.bar_extent(bar);
+        let off = (pos / (view - len).max(1.0)).clamp(0.0, 1.0) * (total - view);
+        match bar {
+            Bar::Sources => self.source_scroll.set(off),
+            Bar::Files => self.scroll = (off / FILE_ROW).ceil() as usize,
+            Bar::Names => self.hscroll.set(off),
+        }
+    }
+
     /// Scroll the file list as far as row `i` needs to show whole.
     fn show_row(&mut self, app: &App, i: usize) {
-        fn height(c: &Ctrl) -> Option<i32> {
-            if c.overload == "BrowserFileList" { Some(c.rect.h) } else { c.children.iter().find_map(height) }
-        }
-        let h = app.ctrl(&self.page).and_then(height).unwrap_or(0);
+        let h = app.ctrl(&self.page).and_then(file_list_height).unwrap_or(0);
         let rows = ((h as f32 / FILE_ROW) as usize).max(1);
         self.scroll = self.scroll.clamp((i + 1).saturating_sub(rows), i);
     }
