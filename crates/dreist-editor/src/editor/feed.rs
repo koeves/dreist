@@ -87,7 +87,7 @@ impl Editor {
     /// repainting only the strips around the old and new position.
     pub fn set_preview_position(&mut self, pos: Option<(usize, u32)>) {
         let browser = self.browser.as_ref().and_then(|b| b.previewed.as_ref());
-        let frame = pos.and_then(|(ptr, f)| self.slicer.plays(ptr, browser).then_some(f));
+        let frame = pos.and_then(|(ptr, f)| self.slicer.shown_frame(ptr, f, browser));
         for r in self.slicer.set_play(&self.app, frame) {
             self.app.invalidate_rect(r);
         }
