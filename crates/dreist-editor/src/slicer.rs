@@ -56,6 +56,30 @@ struct Audio {
     buckets: Vec<(f32, f32)>,
     /// (min, max) per `BUCKET` frames of each channel (the lanes).
     lanes: Vec<Vec<(f32, f32)>>,
+    /// A REX loop in time (the browser plays this one too).
+    timed: Option<Timed>,
+}
+
+/// A REX loop with its slices at their musical positions, and where each
+/// slice starts there and in the slices laid end to end that the slicer
+/// shows.
+struct Timed {
+    data: std::sync::Arc<dreist_dsp::voice::SampleData>,
+    shown: Vec<u32>,
+    at: Vec<u32>,
+}
+
+/// `frame` of one layout of a REX loop's slices (starts `from`, `n` frames
+/// long) in the other (starts `to`, `m` frames long): the same place in the
+/// same slice, up to that slice's end there.
+fn map_frame(frame: u32, from: &[u32], n: u32, to: &[u32], m: u32) -> u32 {
+    let k = from.len().min(to.len());
+    let Some(i) = from[..k].iter().rposition(|&s| s <= frame) else { return frame.min(m) };
+    if frame >= n {
+        return m;
+    }
+    let end = to.get(i + 1).copied().unwrap_or(m).max(to[i]);
+    (to[i] + (frame - from[i])).min(end.saturating_sub(1).max(to[i]))
 }
 
 /// Slide animation tags.
@@ -305,7 +329,14 @@ impl Slicer {
         if analysis.end == 0 || analysis.end as usize > n {
             analysis.end = n as u32;
         }
-        self.audio = Some(Audio { data: std::sync::Arc::new(data), buckets, lanes });
+        // [re:655d99] shows the slices end to end; they play in time.
+        let timed = rex_c.as_ref().and_then(|c| {
+            let t = dreist_engine::rex::load(&PathBuf::from(format!("{}.truncated", file.display())))?;
+            let at = t.slices.iter().map(|&f| f as u32).collect();
+            let data = dreist_dsp::voice::SampleData { left: t.left, right: t.right, sample_rate: dreist_engine::rex::SAMPLE_RATE };
+            Some(Timed { data: std::sync::Arc::new(data), shown: c.slices.iter().map(|&f| f as u32).collect(), at })
+        });
+        self.audio = Some(Audio { data: std::sync::Arc::new(data), buckets, lanes, timed });
         self.analysis = analysis;
         self.file = Some(file.to_path_buf());
         self.view = (0, n as u32);
@@ -542,9 +573,16 @@ impl Slicer {
 
     /// Preview frames `start..end` ([re:e80b43] with the
     /// region markers).
+    /// A REX loop plays in time.
     fn preview(&self, start: u32, end: u32, looping: bool, out: &mut Vec<Command>) {
-        if let Some(a) = &self.audio {
-            out.push(Command::PreviewRegion { data: a.data.clone(), start, end, looping });
+        let Some(a) = &self.audio else { return };
+        match &a.timed {
+            Some(t) => {
+                let (n, m) = (a.data.left.len() as u32, t.data.left.len() as u32);
+                let [start, end] = [start, end].map(|f| map_frame(f, &t.shown, n, &t.at, m));
+                out.push(Command::PreviewRegion { data: t.data.clone(), start, end, looping });
+            }
+            None => out.push(Command::PreviewRegion { data: a.data.clone(), start, end, looping }),
         }
     }
 
@@ -579,6 +617,25 @@ impl Slicer {
     /// slicer's own audio, or the browser's preview of the same file.
     pub fn plays(&self, ptr: usize, browser: Option<&(usize, PathBuf)>) -> bool {
         self.open && (self.audio.as_ref().is_some_and(|a| std::sync::Arc::as_ptr(&a.data) as usize == ptr) || browser.is_some_and(|(p, f)| *p == ptr && self.file.as_ref() == Some(f)))
+    }
+
+    /// The frame shown for the preview voice's `frame` of its sample at
+    /// `ptr`, when that is this file (see [`Slicer::plays`]); a REX loop
+    /// in time (the slicer's or the browser's) maps to the slices end to
+    /// end.
+    pub fn shown_frame(&self, ptr: usize, frame: u32, browser: Option<&(usize, PathBuf)>) -> Option<u32> {
+        let a = self.audio.as_ref().filter(|_| self.open)?;
+        if std::sync::Arc::as_ptr(&a.data) as usize == ptr {
+            return Some(frame);
+        }
+        let ours = a.timed.as_ref().is_some_and(|t| std::sync::Arc::as_ptr(&t.data) as usize == ptr);
+        if !ours && !self.plays(ptr, browser) {
+            return None;
+        }
+        Some(match &a.timed {
+            Some(t) => map_frame(frame, &t.at, t.data.left.len() as u32, &t.shown, a.data.left.len() as u32),
+            None => frame,
+        })
     }
 
     /// Move the play position ([re:3cdd80]); the strips to repaint around
@@ -1361,7 +1418,7 @@ impl Slicer {
                 }
                 let on = s.colour("PatternStepOnStyle", "colFill", Colour::rgba(0, 228, 161, 255));
                 for hit in &self.pattern.hits {
-                    let x = hit.step as f32 * cw + (hit.shift - 0.5) * cw;
+                    let x = hit_step(hit) * cw;
                     p.fill_rect(RectF::new(x + 1.0, hit.pad as f32 * rh + 1.0, (cw - 2.0).max(1.0), rh - 2.0), on);
                 }
                 true
@@ -1369,6 +1426,12 @@ impl Slicer {
             _ => false,
         }
     }
+}
+
+/// Where `hit` plays, in steps from the pattern's start.
+/// A full Shift is one step.
+fn hit_step(hit: &slice::SliceHit) -> f32 {
+    hit.step as f32 + (hit.shift - 0.5) * 2.0
 }
 
 /// Frames shown for a zoom slider thumb at `x`, `w` wide, in a track `tw`
@@ -1416,7 +1479,7 @@ fn clear_layer(model: &mut Model, e: usize, p: usize, l: usize) {
 /// its envelopes to the region; `name` (if any) names the layer.
 #[allow(clippy::too_many_arguments)]
 fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0: u32, s1: u32, frames: u32, sr: f32, name: &str) -> bool {
-    if !crate::browser::load_sample_into_layer(model, e, p, l, file) {
+    if !crate::browser::load_file_into_layer(model, e, p, l, file) {
         return false;
     }
     let layer = model.layer_mut(e, p, l);
@@ -1435,7 +1498,7 @@ fn load_region(model: &mut Model, e: usize, p: usize, l: usize, file: &Path, s0:
 }
 
 /// The path (below `c`) of the first control with this overload.
-fn by_overload(c: &Ctrl, overload: &str) -> Option<Vec<usize>> {
+pub(crate) fn by_overload(c: &Ctrl, overload: &str) -> Option<Vec<usize>> {
     c.children.iter().enumerate().find_map(|(i, k)| if k.overload == overload { Some(vec![i]) } else { by_overload(k, overload).map(|p| [vec![i], p].concat()) })
 }
 
@@ -1449,6 +1512,19 @@ mod tests {
         assert_eq!(zoom_view(25.0, 50.0, 100.0, 1000, 0.064), (250, 750));
         // Narrower than the minimum, past the end: clamped.
         assert_eq!(zoom_view(99.0, 1.0, 100.0, 1000, 0.064), (936, 1000));
+    }
+
+    /// Dreist #286: a slice's markers are places in the loop the slicer
+    /// shows, so the pads load that one and not the in-time version.
+    #[test]
+    fn rex_slices_load_the_loop_they_were_cut_from() {
+        let mut m = Model::new(crate::project::new_document());
+        let file = Path::new("/loops/a.rx2");
+        assert!(load_region(&mut m, 0, 3, 0, file, 100, 200, 1000, 44100.0, "a 1"));
+        assert_eq!(m.layer_node(0, 3, 0).and_then(|n| n.attr("AudioFileName")), file.to_str());
+        assert_eq!(m.pad_name(0, 3).as_deref(), Some("P4 a"));
+        assert!(crate::browser::load_sample_into_layer(&mut m, 0, 4, 0, file));
+        assert_eq!(m.layer_node(0, 4, 0).and_then(|n| n.attr("AudioFileName")), Some("/loops/a.rx2.truncated"));
     }
 
     fn blank() -> Slicer {
@@ -1528,6 +1604,61 @@ mod tests {
         assert!(s.slice_menu_action(0, 7));
         assert!(s.slices.is_empty());
         assert!(!s.slice_menu_action(0, 0), "stale menu on a removed slice");
+    }
+
+    /// Slices end to end (longer, with their tails) and in time: a frame
+    /// keeps its slice and its place in it, up to that slice's end.
+    #[test]
+    fn frames_map_between_the_two_layouts_of_a_rex_loop() {
+        let (shown, at) = ([0u32, 300, 700], [0u32, 200, 400]);
+        assert_eq!(map_frame(250, &at, 600, &shown, 1000), 350);
+        assert_eq!(map_frame(350, &shown, 1000, &at, 600), 250);
+        // A tail past the next slice's musical position stops there.
+        assert_eq!(map_frame(650, &shown, 1000, &at, 600), 399);
+        assert_eq!(map_frame(1000, &shown, 1000, &at, 600), 600);
+        assert_eq!(map_frame(700, &shown, 1000, &at, 600), 400);
+    }
+
+    /// Dreist #289: a REX loop plays in time in the slicer, and the play
+    /// position stays on the slice that sounds.
+    #[test]
+    fn rex_loops_play_in_time_with_the_position_on_the_slice() {
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let f = std::path::PathBuf::from(home).join(dreist_formats::legacy::LITE_FACTORY).join("Loops/Breaks/139 Elecbeat 01 KS.rx2");
+        let Some(timed) = f.exists().then(|| dreist_engine::rex::load(&std::path::PathBuf::from(format!("{}.truncated", f.display())))).flatten() else { return };
+        let mut s = blank();
+        assert!(s.start(&Model::new(crate::project::new_document()), &f));
+        let comp = s.analysis.slices.iter().map(|p| p.start).collect::<Vec<_>>();
+        let n = s.audio.as_ref().unwrap().data.left.len() as u32;
+        let mut out = Vec::new();
+        s.preview(comp[2], n, false, &mut out);
+        let Some(Command::PreviewRegion { data, start, end, .. }) = out.pop() else { panic!("no preview") };
+        assert_eq!((data.left.len(), start, end), (timed.left.len(), timed.slices[2] as u32, timed.left.len() as u32));
+        // The voice's frame, 100 frames into the fourth slice, from the
+        // slicer's own play or the browser's preview of the file.
+        let ptr = std::sync::Arc::as_ptr(&data) as usize;
+        let at = timed.slices[3] as u32 + 100;
+        assert_eq!(s.shown_frame(ptr, at, None), Some(comp[3] + 100));
+        let browser = (ptr + 8, f.clone());
+        assert_eq!(s.shown_frame(ptr + 8, at, Some(&browser)), Some(comp[3] + 100));
+        // A slice audition plays the slicer's own audio, frame for frame.
+        let own = std::sync::Arc::as_ptr(&s.audio.as_ref().unwrap().data) as usize;
+        assert_eq!(s.shown_frame(own, 1234, None), Some(1234));
+        assert_eq!(s.shown_frame(own + 16, 1234, None), None);
+    }
+
+    /// The blocks of the pattern display stand where their slices start in
+    /// the loop, also between two steps.
+    #[test]
+    fn pattern_blocks_stand_where_the_slices_play() {
+        let starts = [0u32, 1_300, 2_400, 7_700, 14_900];
+        let slices: Vec<SlicePoint> = starts.iter().map(|&start| SlicePoint { start, pos: start as i32, locked: false, deleted: false, strength: 0.0, dyn_sense: 0.0, mean: 0.0, kind: 0 }).collect();
+        let p = slice::extract_pattern(&slices, 0, 16_000, 1.0, 0.0, false, false);
+        let at: Vec<f32> = p.hits.iter().map(hit_step).collect();
+        for (a, s) in at.iter().zip(starts) {
+            assert!((a - s as f32 / 1000.0).abs() < 1e-3, "{at:?}");
+        }
+        assert_eq!(at.len(), starts.len());
     }
 
     #[test]

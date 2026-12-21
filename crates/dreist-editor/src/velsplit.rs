@@ -392,7 +392,7 @@ impl VelSplit {
                         let rect = dreist_gui::Rect::new(knob.rect.x - 10, knob.rect.y + knob.rect.h / 2 - 9, knob.rect.w + 20, 18);
                         app.open_edit_box(&anchor[..anchor.len() - 1], V2A_EDIT, rect, format!("{:.0}%", v * 100.0));
                     }
-                    Some(Menu::Mode) => out.push(msg(id::SET_PAD_LAYER_MODE, &ep, &[(*index).min(4) as f32])),
+                    Some(Menu::Mode) => out.push(msg(id::SET_PAD_LAYER_MODE, &ep, &[(*index).min(5) as f32])),
                     Some(Menu::Auto) => {
                         // Undo label as the original's lambdas.
                         let label = match index.checked_sub(1).and_then(|k| OVERLAPS.get(k)) {
