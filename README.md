@@ -18,7 +18,7 @@ Dreist is a drum sampler, step sequencer and performance instrument: a Rust rebu
 | | |
 |---|---|
 | ![Pattern editor](docs/screens/readme/dreist-pattern.png) | ![Scenes](docs/screens/readme/dreist-scenes.png) |
-| ![Song mode](docs/screens/readme/dreist-song.png) | ![Transmod](docs/screens/readme/dreist-transmod.png) |
+| ![Song mode and Transmod](docs/screens/readme/dreist-song.png) | ![Slicer](docs/screens/readme/dreist-slicer.png) |
 
 ## Features
 
