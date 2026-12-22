@@ -36,7 +36,10 @@ use dreist_gui::{Colour, Ctrl, Rect, Skin};
 use crate::options::Options;
 use crate::{EditorError, err};
 
-pub const TOGGLES: [(&str, &str, bool); 12] = [
+/// Dreist #296: Enter in the slicer presses Done (off by default).
+pub const SLICER_ENTER_DONE: &str = "SlicerEnterPressesDone";
+
+pub const TOGGLES: [(&str, &str, bool); 13] = [
     ("QuantizeREXButton", "AllocatorQuantizeREX", false),
     ("PreFadeButton", "AuxesArePreFade", false),
     ("MultiButton", "PatternEditorRightClickMode", false),
@@ -49,6 +52,7 @@ pub const TOGGLES: [(&str, &str, bool); 12] = [
     ("KeyboardButton", "RespondToKeyboard", true),
     ("ExtendedKeyboardButton", "RespondToExtendedKeyboard", false),
     ("AutoAssign", "AutoMIDICC", true),
+    ("SlicerEnterButton", SLICER_ENTER_DONE, false),
 ];
 pub const SHADING: [&str; 4] = ["Fixed", "Adaptive", "Cyclic", "Off"];
 pub const REMOVE_BEHAVIOUR: [&str; 4] = ["Prompt", "AlwaysClear", "NeverClear", "ClearOnModifier"];
