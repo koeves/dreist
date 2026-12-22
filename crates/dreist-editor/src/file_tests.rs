@@ -157,3 +157,21 @@ fn patterns_can_be_picked_in_a_new_project() {
     assert_eq!(pattern::copy_to_next(&mut m, 0), Some(1));
     assert_eq!(m.current_pattern(0), 1);
 }
+
+/// Dreist #296: with the option on, Enter in the slicer presses Done.
+#[test]
+fn enter_closes_the_slicer_with_the_option_on() {
+    let Some(mut ed) = editor() else { return };
+    let dir = folder("enter-done");
+    let v: Vec<f32> = (0..44100).map(|k| (k as f32 * 0.07).sin() * (-((k % 5000) as f32) / 600.0).exp()).collect();
+    let f = dir.join("a.wav");
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let enter = UiEvent::Shortcut { key: "enter".into(), cmd: false, shift: false, alt: false, ctrl: false };
+    for on in [false, true] {
+        ed.modals.options.set(crate::modal::SLICER_ENTER_DONE, on);
+        assert!(ed.slicer.start(&ed.model, &f));
+        ed.handle(&enter);
+        assert_eq!(ed.slicer.open, !on, "option {on}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
