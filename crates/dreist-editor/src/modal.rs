@@ -38,8 +38,10 @@ use crate::{EditorError, err};
 
 /// Dreist #296: Enter in the slicer presses Done (off by default).
 pub const SLICER_ENTER_DONE: &str = "SlicerEnterPressesDone";
+/// #304: One shot envelopes are drawn to the end marker at the latest.
+pub const ENVELOPE_TO_END: &str = "EnvelopesEndAtEndMarker";
 
-pub const TOGGLES: [(&str, &str, bool); 13] = [
+pub const TOGGLES: [(&str, &str, bool); 14] = [
     ("QuantizeREXButton", "AllocatorQuantizeREX", false),
     ("PreFadeButton", "AuxesArePreFade", false),
     ("MultiButton", "PatternEditorRightClickMode", false),
@@ -53,6 +55,7 @@ pub const TOGGLES: [(&str, &str, bool); 13] = [
     ("ExtendedKeyboardButton", "RespondToExtendedKeyboard", false),
     ("AutoAssign", "AutoMIDICC", true),
     ("SlicerEnterButton", SLICER_ENTER_DONE, false),
+    ("EnvelopeEndButton", ENVELOPE_TO_END, true),
 ];
 pub const SHADING: [&str; 4] = ["Fixed", "Adaptive", "Cyclic", "Off"];
 pub const REMOVE_BEHAVIOUR: [&str; 4] = ["Prompt", "AlwaysClear", "NeverClear", "ClearOnModifier"];

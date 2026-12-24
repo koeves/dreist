@@ -223,6 +223,63 @@ fn grid_multi_tool_draws_erases_and_chains() {
     assert_eq!(c, Some(dreist_gui::cursor::Cursor::image("ResizeRightThin")));
 }
 
+/// Dreist #302: on a gated pad, a note entered with a click and then
+/// stretched by its end handle becomes one tied note, not repeated notes.
+#[test]
+fn a_gated_note_stretches_by_its_end() {
+    use dreist_gui::app::MouseButton;
+    let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
+    let gp = ed.app.root.path_of("PatternGrid").unwrap();
+    let (gx, gy) = ed.app.origin(&gp);
+    let e = ed.model.engine;
+    let pat = ed.model.current_pattern(e);
+    let lay = ed.pattern.as_ref().unwrap().layout(&ed.app, &ed.model).unwrap();
+    let t = lay.track(0);
+    let send = |ed: &mut Editor, evs: Vec<UiEvent>| {
+        for ev in evs {
+            ed.handle(&ev);
+        }
+    };
+    for st in 0..16 {
+        ed.handle(&UiEvent::Mouse { path: gp.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::RightDown, x: lay.step_x(st) + 1.0, y: lay.row_y(0) + 1.0 });
+        ed.handle(&UiEvent::Mouse { path: gp.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::Up, x: lay.step_x(st) + 1.0, y: lay.row_y(0) + 1.0 });
+    }
+    for mode in ["Gated", "Looping"] {
+        let l0 = ed.model.pad_mut(e, t).child_mut_or_insert("Layer", "Layer0");
+        l0.set("PlaybackMode", mode);
+        if l0.attr("AudioFileName").is_none_or(|f| f.is_empty()) {
+            l0.set("AudioFileName", "x.wav");
+        }
+        let y = gy as f32 + lay.row_y(0) + lay.row_h / 2.0;
+        let mid = |k: usize| gx as f32 + lay.step_x(k) + lay.step_w / 2.0;
+        // A click enters the note on step 2.
+        for evs in [ed.app.mouse_move(mid(2), y), ed.app.mouse_down(MouseButton::Left), ed.app.mouse_up(MouseButton::Left)] {
+            send(&mut ed, evs);
+        }
+        // Its end handle (the right edge, where the cursor shows "]"), dragged to step 5.
+        let end = gx as f32 + lay.step_x(2) + lay.step_w - 2.0;
+        let c = ed.pattern.as_ref().unwrap().hover_cursor(&ed.app, &ed.model, &gp, "PatternGrid", end - gx as f32, lay.row_y(0) + 2.0);
+        assert_eq!(c, Some(dreist_gui::cursor::Cursor::image("ResizeRightThin")), "{mode}");
+        for evs in [
+            ed.app.mouse_move(end, y),
+            ed.app.mouse_down(MouseButton::Left),
+            ed.app.mouse_move(mid(3), y),
+            ed.app.mouse_move(mid(4), y),
+            ed.app.mouse_move(mid(5), y),
+            ed.app.mouse_up(MouseButton::Left),
+        ] {
+            send(&mut ed, evs);
+        }
+        let tr = &ed.model.pattern(e, pat).tracks[t];
+        let state: Vec<_> = (0..8).map(|k| (tr.steps[k].on, tr.steps[k].tied())).collect();
+        assert!((2..=5).all(|k| tr.steps[k].on) && !tr.steps[2].tied() && (3..=5).all(|k| tr.steps[k].tied()), "{mode}: {state:?}");
+        for st in 0..8 {
+            ed.handle(&UiEvent::Mouse { path: gp.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::RightDown, x: lay.step_x(st) + 1.0, y: lay.row_y(0) + 1.0 });
+            ed.handle(&UiEvent::Mouse { path: gp.clone(), overload: "PatternGrid".into(), kind: dreist_gui::app::MouseKind::Up, x: lay.step_x(st) + 1.0, y: lay.row_y(0) + 1.0 });
+        }
+    }
+}
+
 #[test]
 fn x0x_pads_show_step_states() {
     let Some(mut ed) = demo_editor("Presets/Hollow.geist") else { return };
