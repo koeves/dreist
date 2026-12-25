@@ -37,7 +37,7 @@ def about():
 
 
 def preferences():
-    W, H = 502, 542
+    W, H = 502, 590
     rows = [("MultiButton", "Pattern editor right click opens menu"),
             ("ForceModeButton", "Forced layers fall through if none found"),
             ("AutoAssign", "Auto assign MIDI CC's to graphs for export"),
@@ -49,7 +49,9 @@ def preferences():
             ("KeyboardButton", "Respond to keyboard controls"),
             ("ExtendedKeyboardButton", "Respond to extended keyboard controls"),
             ("YAxisPadVelocityButton", "Use Y-axis pad velocity mode"),
-            ("RetardButton", "Use Audio Unit host timing correction")]
+            ("RetardButton", "Use Audio Unit host timing correction"),
+            ("SlicerEnterButton", "Enter key presses Done in the slicer"),
+            ("EnvelopeEndButton", "One shot envelopes end at the end marker")]
     X = 280
     kids = [N("Button", n, (X, 8 + i * 24, 16, 16), displayName=cap, id=100000, style="DefaultCheckboxButtonStyle")
             for i, (n, cap) in enumerate(rows)]

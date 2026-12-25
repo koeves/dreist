@@ -205,7 +205,13 @@ impl Editor {
                 self.slicer.sync(&mut self.app);
             }
         }
-        let slicer_hit = dev_hit || ff_hit || mc_hit || self.modals.handle(&mut self.app, ev) || self.slicer.handle(&mut self.app, &mut self.model, ev, &mut self.outbox);
+        // Dreist #296: Enter presses the slicer's Done, with the option on.
+        let enter = matches!(ev, UiEvent::Shortcut { key, cmd: false, shift: false, alt: false, ctrl: false } if key == "enter");
+        let enter_done = enter && self.slicer.open && self.modals.open.is_none() && self.modals.options.bool(crate::modal::SLICER_ENTER_DONE, false);
+        if enter_done {
+            self.slicer.done(&mut self.outbox);
+        }
+        let slicer_hit = enter_done || dev_hit || ff_hit || mc_hit || self.modals.handle(&mut self.app, ev) || self.slicer.handle(&mut self.app, &mut self.model, ev, &mut self.outbox);
         if let Some(theme) = self.modals.style_changed.take() {
             self.app.set_theme(&theme);
         }
@@ -300,6 +306,7 @@ impl Editor {
 
     /// Bring every control in line with the model.
     pub fn sync(&mut self) {
+        self.model.envelope_to_end = self.modals.options.bool(crate::modal::ENVELOPE_TO_END, true);
         // Only the controls whose state the panels change are repainted.
         let before = self.app.marks();
         // A new pad / layer selection shows that layer again.

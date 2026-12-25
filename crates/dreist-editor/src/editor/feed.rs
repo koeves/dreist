@@ -88,6 +88,9 @@ impl Editor {
     pub fn set_preview_position(&mut self, pos: Option<(usize, u32)>) {
         let browser = self.browser.as_ref().and_then(|b| b.previewed.as_ref());
         let frame = pos.and_then(|(ptr, f)| self.slicer.shown_frame(ptr, f, browser));
+        if self.slicer.preview_ended(pos, browser) {
+            self.slicer.sync(&mut self.app);
+        }
         for r in self.slicer.set_play(&self.app, frame) {
             self.app.invalidate_rect(r);
         }
