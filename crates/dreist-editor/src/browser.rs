@@ -2688,9 +2688,12 @@ impl Browser {
         self.hscroll.get()
     }
 
-    /// Mouse wheel / scroll support for the file list.
+    /// Scroll the file list `rows` rows, at most until its last row sits at
+    /// the foot (#305).
     pub fn scroll_by(&mut self, rows: i32) {
-        let max = self.entries.len().saturating_sub(1);
+        let h = self.list_h.get();
+        let shown = if h > 0.0 { ((h / FILE_ROW) as usize).max(1) } else { 1 };
+        let max = self.entries.len().saturating_sub(shown);
         self.scroll = (self.scroll as i32 + rows).clamp(0, max as i32) as usize;
     }
 

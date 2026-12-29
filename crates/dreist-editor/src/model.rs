@@ -57,6 +57,9 @@ pub struct Model {
     /// Option `PatternEditorFollow`: the pattern editor and the song
     /// scroll to keep the playback position in view.
     pub follow_playback: bool,
+    /// Option [`crate::modal::ENVELOPE_TO_END`] (#304): a One shot layer's
+    /// drawn envelope sustains to the end marker at the latest.
+    pub envelope_to_end: bool,
     /// `e_setModifiers` 0x26 ([re:6f7056] / [re:80578e], not saved):
     /// actions apply to all layers / all pads.
     pub all_layers: bool,
@@ -247,6 +250,7 @@ impl Model {
             host_loop: false,
             memory: None,
             follow_playback: crate::options::Options::load().bool("PatternEditorFollow", false),
+            envelope_to_end: crate::options::Options::load().bool(crate::modal::ENVELOPE_TO_END, true),
             all_layers: false,
             all_pads: false,
             engine_sel: 0,

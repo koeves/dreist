@@ -456,7 +456,8 @@ impl Inspector {
         let e = model.engine;
         let (p, l) = (model.pad[e], model.layer[e]);
         let m = wave_markers(model, e, p, l, frames);
-        display_span(frames, rate, m.start, m.end, &layer_env_times(model, e, p, l, self.env_visible), self.span_freeze).max(1.0)
+        display_span(frames, rate, m.start, m.end, &layer_env_times(model, e, p, l, self.env_visible, m.start as f32 / rate.max(1.0), m.end.saturating_sub(1) as f32 / rate.max(1.0)), self.span_freeze)
+            .max(1.0)
     }
 
     /// Apply the auto zoom mode to the selected layer's markers (its
@@ -1378,11 +1379,12 @@ impl EnvGeo {
 /// Attack, decay, hold and release (seconds) of the shown envelopes
 /// (Amp, Free), and whether the layer plays in a one-shot mode (One shot,
 /// Length bound).
-fn layer_env_times(model: &Model, e: usize, p: usize, l: usize, vis: (bool, bool)) -> EnvTimes {
+fn layer_env_times(model: &Model, e: usize, p: usize, l: usize, vis: (bool, bool), start_t: f32, end_t: f32) -> EnvTimes {
     let mode = model.layer_node(e, p, l).and_then(|n| n.attr("PlaybackMode")).map_or("OneShot", dreist_dsp::voice::PlaybackMode::canonical).to_string();
     let times = |amp: bool| {
         let v = |k: usize| model.layer_param(e, p, l, env_param(amp, k)).powi(4);
-        [v(0) * 10.0, v(1) * 10.0, v(3) * 60.0, v(4) * 15.0]
+        let (a, d) = (v(0) * 10.0, v(1) * 10.0);
+        [a, d, shown_hold(model, &mode, a, d, v(3) * 60.0, start_t, end_t), v(4) * 15.0]
     };
     EnvTimes { one_shot: matches!(mode.as_str(), "OneShot" | "OneShotLengthBound"), amp: vis.0.then(|| times(true)), free: vis.1.then(|| times(false)) }
 }
@@ -1434,7 +1436,8 @@ fn env_xs(model: &Model, e: usize, p: usize, l: usize, amp: bool, gated: bool, g
     let st = g.start_t();
     let ta = st + p4(v(0)) * 10.0;
     let td = ta + p4(v(1)) * 10.0;
-    let th = if gated { td.max(g.end_t()) } else { td + p4(v(3)) * 60.0 };
+    let mode = if gated { "Gated" } else { model.layer_node(e, p, l).and_then(|n| n.attr("PlaybackMode")).map_or("OneShot", dreist_dsp::voice::PlaybackMode::canonical) };
+    let th = if gated { td.max(g.end_t()) } else { td + shown_hold(model, mode, ta - st, td - ta, p4(v(3)) * 60.0, st, g.end_t()) };
     let tr = th + p4(v(4)) * 15.0;
     ([g.x_of(st), g.x_of(ta), g.x_of(td), g.x_of(th), g.x_of(tr)], v(2))
 }
@@ -1552,13 +1555,25 @@ fn envelope_points(model: &Model, e: usize, p: usize, l: usize, amp: bool, mode:
         attack: lp(LP::AmpEnvAttack, LP::FreeEnvAttack),
         decay: lp(LP::AmpEnvDecay, LP::FreeEnvDecay),
         sustain: lp(LP::AmpEnvSustain, LP::FreeEnvSustain),
-        hold: lp(LP::AmpEnvHold, LP::FreeEnvHold),
+        hold: {
+            let p4 = |x: f32| x * x * x * x;
+            let (a, d) = (p4(lp(LP::AmpEnvAttack, LP::FreeEnvAttack)) * 10.0, p4(lp(LP::AmpEnvDecay, LP::FreeEnvDecay)) * 10.0);
+            let h = shown_hold(model, mode, a, d, p4(lp(LP::AmpEnvHold, LP::FreeEnvHold)) * 60.0, start_t, end_t);
+            (h / 60.0).powf(0.25)
+        },
         release: lp(LP::AmpEnvRelease, LP::FreeEnvRelease),
         attack_curve: lp(LP::AmpEnvAttackCurve, LP::FreeEnvAttackCurve),
         decay_curve: lp(LP::AmpEnvDecayCurve, LP::FreeEnvDecayCurve),
         release_curve: lp(LP::AmpEnvReleaseCurve, LP::FreeEnvReleaseCurve),
     };
     dreist_editor_core::envcurve::points(&params, mode, start_t, end_t)
+}
+
+/// #304 (option [`crate::modal::ENVELOPE_TO_END`], on by default): a One
+/// shot layer's sound stops at the end marker, so its drawn hold (seconds)
+/// ends there at the latest and the release follows. Off, as the original.
+fn shown_hold(model: &Model, mode: &str, a: f32, d: f32, hold: f32, start_t: f32, end_t: f32) -> f32 {
+    if model.envelope_to_end && mode == "OneShot" { hold.min((end_t - start_t - a - d).max(0.0)) } else { hold }
 }
 
 /// Sampling mode: the whole take fills the display (the take's start and
@@ -1631,6 +1646,37 @@ mod tests {
     }
 
     use super::*;
+
+    /// Dreist #304: with the option on (the default) a One shot layer's
+    /// drawn sustain ends at the end marker at the latest, and the release
+    /// follows it; off, the hold time places it as in the original.
+    #[test]
+    fn one_shot_envelopes_end_at_the_end_marker() {
+        use dreist_formats::Node;
+        let mut doc = Node::new("root", None);
+        let mut eng = Node::new("Engine", Some("Engine0"));
+        let mut pad = Node::new("Pad", Some("Pad0"));
+        let mut l = Node::new("Layer", Some("Layer0"));
+        l.set("PlaybackMode", "One shot").set("AmpEnvAttack", 0.0).set("AmpEnvDecay", 0.0).set("AmpEnvSustain", 0.5).set("AmpEnvHold", 1.0).set("AmpEnvRelease", 0.5);
+        pad.children.push(l);
+        eng.children.push(pad);
+        doc.children.push(eng);
+        let mut model = Model::new(doc);
+        let release = 0.5f32.powi(4) * 15.0;
+        let sustain_end = |model: &Model| {
+            let pts = envelope_points(model, 0, 0, 0, true, "OneShot", 1.0, 3.0);
+            pts.iter().rev().find(|p| p.1 >= 0.5 - 1e-4).unwrap().0
+        };
+        assert!(model.envelope_to_end, "on by default");
+        assert!((sustain_end(&model) - 3.0).abs() < 0.01, "{}", sustain_end(&model));
+        // A 4 s file, markers at 1 s and 3 s: the release ends inside it.
+        let span = |model: &Model| display_span(4000, 1000.0, 1000, 3001, &layer_env_times(model, 0, 0, 0, (true, false), 1.0, 3.0), None);
+        assert!(2.0 + release < 3.0);
+        assert_eq!(span(&model), 4000.0);
+        model.envelope_to_end = false;
+        assert!((sustain_end(&model) - 61.0).abs() < 0.05, "{}", sustain_end(&model));
+        assert!(span(&model) > 60_000.0);
+    }
 
     #[test]
     fn display_span_fits_the_envelopes() {

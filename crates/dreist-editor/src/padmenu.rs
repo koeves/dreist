@@ -539,66 +539,6 @@ impl PadMenu {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn model() -> Model {
-        let mut doc = Node::new(dreist_formats::legacy::ROOT_ELEMENT, None);
-        let mut eng = Node::new("Engine", Some("Engine0"));
-        let mut pad = Node::new("Pad", Some("Pad4"));
-        let mut l = Node::new("Layer", Some("Layer0"));
-        l.set("AudioFileName", "/x/kick.wav");
-        l.set("CoarseTune", 0.5);
-        pad.children.push(l);
-        eng.children.push(pad);
-        doc.children.push(eng);
-        Model::new(doc)
-    }
-
-    #[test]
-    fn clone_up_shifts_tune_and_wraps_into_octaves() {
-        let mut m = model();
-        clone_pad(&mut m, 0, 4, Clone::Up);
-        let tune = |m: &Model, p| dreist_dsp::convert::semitones(m.layer_param(0, p, 0, LayerParam::CoarseTune), false);
-        assert!((tune(&m, 5) - 1.0).abs() < 1e-4);
-        assert!((tune(&m, 16) - 12.0).abs() < 1e-4);
-        // 13 semitones up: octave 1, tune +1.
-        assert!((tune(&m, 17) - 1.0).abs() < 1e-4);
-        assert!((m.layer_param(0, 17, 0, LayerParam::Octave) - 5.0 / 8.0).abs() < 1e-6);
-        assert!(m.pad_node(0, 3).is_none());
-    }
-
-    #[test]
-    fn locked_parts_survive_a_new_project() {
-        let mut old = model().doc;
-        {
-            let eng = old.child_mut_or_insert("Engine", "Engine0");
-            let pad = eng.child_mut_or_insert("Pad", "Pad4");
-            pad.set("LockState", "true");
-            pad.children[0].set("AudioFileName", "Samples/kick.wav");
-        }
-        let mut new = Node::new(dreist_formats::legacy::ROOT_ELEMENT, None);
-        let mut eng = Node::new("Engine", Some("Engine0"));
-        eng.children.push(Node::new("Pad", Some("Pad4")));
-        new.children.push(eng);
-        carry_locked(&old, Some(std::path::Path::new("/old")), &mut new);
-        let m = Model::new(new);
-        assert!(pad_locked(&m, 0, 4));
-        let want = std::path::Path::new("/old").join("Samples/kick.wav");
-        assert_eq!(m.layer_node(0, 4, 0).and_then(|l| l.attr("AudioFileName")), Some(want.to_string_lossy().as_ref()));
-    }
-
-    #[test]
-    fn clone_down_reaches_pad_zero() {
-        let mut m = model();
-        clone_pad(&mut m, 0, 4, Clone::Down);
-        let tune = dreist_dsp::convert::semitones(m.layer_param(0, 0, 0, LayerParam::CoarseTune), false);
-        assert!((tune + 4.0).abs() < 1e-4);
-        assert!(m.pad_node(0, 5).is_none());
-    }
-}
-
 /// [re:084d85] [re:89a9b0]: the pad bank buttons' right-click
 /// menu items (16 pads of bank `b`).
 pub const BANK_ITEMS: [&str; 10] = ["Cut", "Copy", "Paste", "", "Mute all", "Solo all", "", "Unmute all", "Unsolo all", "Clear all mute and solo"];
@@ -783,4 +723,64 @@ pub fn layer_action(model: &mut Model, clip: &mut Clipboard, e: usize, p: usize,
         out.push(model.rebuild_command());
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> Model {
+        let mut doc = Node::new(dreist_formats::legacy::ROOT_ELEMENT, None);
+        let mut eng = Node::new("Engine", Some("Engine0"));
+        let mut pad = Node::new("Pad", Some("Pad4"));
+        let mut l = Node::new("Layer", Some("Layer0"));
+        l.set("AudioFileName", "/x/kick.wav");
+        l.set("CoarseTune", 0.5);
+        pad.children.push(l);
+        eng.children.push(pad);
+        doc.children.push(eng);
+        Model::new(doc)
+    }
+
+    #[test]
+    fn clone_up_shifts_tune_and_wraps_into_octaves() {
+        let mut m = model();
+        clone_pad(&mut m, 0, 4, Clone::Up);
+        let tune = |m: &Model, p| dreist_dsp::convert::semitones(m.layer_param(0, p, 0, LayerParam::CoarseTune), false);
+        assert!((tune(&m, 5) - 1.0).abs() < 1e-4);
+        assert!((tune(&m, 16) - 12.0).abs() < 1e-4);
+        // 13 semitones up: octave 1, tune +1.
+        assert!((tune(&m, 17) - 1.0).abs() < 1e-4);
+        assert!((m.layer_param(0, 17, 0, LayerParam::Octave) - 5.0 / 8.0).abs() < 1e-6);
+        assert!(m.pad_node(0, 3).is_none());
+    }
+
+    #[test]
+    fn locked_parts_survive_a_new_project() {
+        let mut old = model().doc;
+        {
+            let eng = old.child_mut_or_insert("Engine", "Engine0");
+            let pad = eng.child_mut_or_insert("Pad", "Pad4");
+            pad.set("LockState", "true");
+            pad.children[0].set("AudioFileName", "Samples/kick.wav");
+        }
+        let mut new = Node::new(dreist_formats::legacy::ROOT_ELEMENT, None);
+        let mut eng = Node::new("Engine", Some("Engine0"));
+        eng.children.push(Node::new("Pad", Some("Pad4")));
+        new.children.push(eng);
+        carry_locked(&old, Some(std::path::Path::new("/old")), &mut new);
+        let m = Model::new(new);
+        assert!(pad_locked(&m, 0, 4));
+        let want = std::path::Path::new("/old").join("Samples/kick.wav");
+        assert_eq!(m.layer_node(0, 4, 0).and_then(|l| l.attr("AudioFileName")), Some(want.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn clone_down_reaches_pad_zero() {
+        let mut m = model();
+        clone_pad(&mut m, 0, 4, Clone::Down);
+        let tune = dreist_dsp::convert::semitones(m.layer_param(0, 0, 0, LayerParam::CoarseTune), false);
+        assert!((tune + 4.0).abs() < 1e-4);
+        assert!(m.pad_node(0, 5).is_none());
+    }
 }

@@ -102,6 +102,28 @@ fn the_file_list_scrolls_by_its_bar() {
     }
 }
 
+/// Dreist #305: the wheel stops with the last file at the foot of the
+/// list, not at its top over empty space.
+#[test]
+fn the_wheel_stops_at_the_last_file() {
+    let Some(mut ed) = editor() else { return };
+    let dir = folder("list-wheel");
+    for k in 0..60 {
+        std::fs::write(dir.join(format!("{k:03}.wav")), b"").unwrap();
+    }
+    let Some(list) = browser_list(&mut ed, &dir) else { return };
+    ed.sync();
+    let h = ed.app.ctrl(&list).unwrap().rect.h as f32;
+    let rows = (h / browser::FILE_ROW) as usize;
+    for _ in 0..40 {
+        ed.handle(&UiEvent::Wheel { path: list.clone(), overload: "BrowserFileList".into(), dy: -1.0, dx: 0.0 });
+    }
+    assert_eq!(ed.browser.as_ref().unwrap().selected_rows().1, 60 - rows, "the last row at the foot");
+    ed.handle(&UiEvent::Wheel { path: list.clone(), overload: "BrowserFileList".into(), dy: 1.0, dx: 0.0 });
+    assert_eq!(ed.browser.as_ref().unwrap().selected_rows().1, 60 - rows - 3, "one wheel step back up moves at once");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Dreist #282: a new project has no engines in its document yet; the pad
 /// mode picked there stays.
 #[test]
@@ -156,4 +178,22 @@ fn patterns_can_be_picked_in_a_new_project() {
     let mut m = Model::new(project::new_document());
     assert_eq!(pattern::copy_to_next(&mut m, 0), Some(1));
     assert_eq!(m.current_pattern(0), 1);
+}
+
+/// Dreist #296: with the option on, Enter in the slicer presses Done.
+#[test]
+fn enter_closes_the_slicer_with_the_option_on() {
+    let Some(mut ed) = editor() else { return };
+    let dir = folder("enter-done");
+    let v: Vec<f32> = (0..44100).map(|k| (k as f32 * 0.07).sin() * (-((k % 5000) as f32) / 600.0).exp()).collect();
+    let f = dir.join("a.wav");
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let enter = UiEvent::Shortcut { key: "enter".into(), cmd: false, shift: false, alt: false, ctrl: false };
+    for on in [false, true] {
+        ed.modals.options.set(crate::modal::SLICER_ENTER_DONE, on);
+        assert!(ed.slicer.start(&ed.model, &f));
+        ed.handle(&enter);
+        assert_eq!(ed.slicer.open, !on, "option {on}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

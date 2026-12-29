@@ -70,16 +70,17 @@ struct Timed {
 }
 
 /// `frame` of one layout of a REX loop's slices (starts `from`, `n` frames
-/// long) in the other (starts `to`, `m` frames long): the same place in the
-/// same slice, up to that slice's end there.
+/// long) in the other (starts `to`, `m` frames long): the same share of the
+/// same slice, so the position moves evenly through both.
 fn map_frame(frame: u32, from: &[u32], n: u32, to: &[u32], m: u32) -> u32 {
     let k = from.len().min(to.len());
     let Some(i) = from[..k].iter().rposition(|&s| s <= frame) else { return frame.min(m) };
     if frame >= n {
         return m;
     }
-    let end = to.get(i + 1).copied().unwrap_or(m).max(to[i]);
-    (to[i] + (frame - from[i])).min(end.saturating_sub(1).max(to[i]))
+    let (a0, a1) = (from[i], if i + 1 < k { from[i + 1] } else { n }.max(from[i] + 1));
+    let (b0, b1) = (to[i], if i + 1 < k { to[i + 1] } else { m }.max(to[i]));
+    (b0 as f64 + (frame - a0) as f64 * (b1 - b0) as f64 / (a1 - a0) as f64).round().min(b1 as f64) as u32
 }
 
 /// Slide animation tags.
@@ -122,6 +123,8 @@ pub struct Slicer {
     pub pattern: SlicedPattern,
     /// PreviewWave / LoopPreview button states.
     previewing: bool,
+    /// The voice played this file since Play went on.
+    heard: bool,
     /// The preview voice's frame while it plays this file ([re:34a990]).
     pub(crate) play: Option<u32>,
     loop_preview: bool,
@@ -230,6 +233,7 @@ impl Slicer {
             extracted: false,
             pattern: SlicedPattern { steps: 16, hits: Vec::new() },
             previewing: false,
+            heard: false,
             play: None,
             loop_preview: false,
             rex: false,
@@ -619,6 +623,37 @@ impl Slicer {
         self.open && (self.audio.as_ref().is_some_and(|a| std::sync::Arc::as_ptr(&a.data) as usize == ptr) || browser.is_some_and(|(p, f)| *p == ptr && self.file.as_ref() == Some(f)))
     }
 
+    /// The Play button goes off once the voice stops playing this file
+    /// after it was heard (a loop plays on until stopped). Whether it
+    /// changed.
+    pub fn preview_ended(&mut self, pos: Option<(usize, u32)>, browser: Option<&(usize, PathBuf)>) -> bool {
+        if !self.previewing || self.loop_preview {
+            return false;
+        }
+        if pos.is_some_and(|(ptr, f)| self.shown_frame(ptr, f, browser).is_some()) {
+            self.heard = true;
+            return false;
+        }
+        if !std::mem::take(&mut self.heard) {
+            return false;
+        }
+        self.previewing = false;
+        true
+    }
+
+    /// Done: keep the analysis for the file and close.
+    pub fn done(&mut self, out: &mut Vec<Command>) {
+        out.push(crate::command::msg(dreist_engine::binding::id::STOP_PREVIEW, &[], &[]));
+        if let Some(f) = &self.file {
+            // The analysis is saved next to the audio file
+            // (or in the settings folder, as the option says).
+            let mut a = self.analysis.clone();
+            a.slices = self.slices.clone();
+            let _ = a.save_for(f);
+        }
+        self.close();
+    }
+
     /// The frame shown for the preview voice's `frame` of its sample at
     /// `ptr`, when that is this file (see [`Slicer::plays`]); a REX loop
     /// in time (the slicer's or the browser's) maps to the slices end to
@@ -832,6 +867,7 @@ impl Slicer {
                     // Skin lambdas [re:6886ec] / [re:de2e31].
                     "PreviewWave" => {
                         self.previewing = *on;
+                        self.heard = false;
                         if *on {
                             let (a, b) = self.region();
                             self.preview(a, b, self.loop_preview, out);
@@ -874,17 +910,7 @@ impl Slicer {
                         }
                         self.close();
                     }
-                    "DoneButton" => {
-                        out.push(crate::command::msg(dreist_engine::binding::id::STOP_PREVIEW, &[], &[]));
-                        if let Some(f) = &self.file {
-                            // The analysis is saved next to the audio file
-                            // (or in the settings folder, as the option says).
-                            let mut a = self.analysis.clone();
-                            a.slices = self.slices.clone();
-                            let _ = a.save_for(f);
-                        }
-                        self.close();
-                    }
+                    "DoneButton" => self.done(out),
                     _ => {}
                 }
                 true
@@ -1553,6 +1579,7 @@ mod tests {
             extracted: false,
             pattern: SlicedPattern { steps: 16, hits: Vec::new() },
             previewing: false,
+            heard: false,
             play: None,
             loop_preview: false,
             rex: false,
@@ -1610,13 +1637,35 @@ mod tests {
     /// keeps its slice and its place in it, up to that slice's end.
     #[test]
     fn frames_map_between_the_two_layouts_of_a_rex_loop() {
+        // Dreist #295: the position moves evenly through each slice, so
+        // the play bar does not stop at a slice's tail and jump.
         let (shown, at) = ([0u32, 300, 700], [0u32, 200, 400]);
-        assert_eq!(map_frame(250, &at, 600, &shown, 1000), 350);
-        assert_eq!(map_frame(350, &shown, 1000, &at, 600), 250);
-        // A tail past the next slice's musical position stops there.
-        assert_eq!(map_frame(650, &shown, 1000, &at, 600), 399);
+        assert_eq!(map_frame(250, &at, 600, &shown, 1000), 400);
+        assert_eq!(map_frame(500, &shown, 1000, &at, 600), 300);
+        assert_eq!(map_frame(500, &at, 600, &shown, 1000), 850);
         assert_eq!(map_frame(1000, &shown, 1000, &at, 600), 600);
         assert_eq!(map_frame(700, &shown, 1000, &at, 600), 400);
+        let path: Vec<u32> = (0..600).step_by(10).map(|f| map_frame(f, &at, 600, &shown, 1000)).collect();
+        assert!(path.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] <= 20), "{path:?}");
+    }
+
+    /// Dreist #294: the Play button goes off once the file has played
+    /// through, not before the voice starts and not while it loops.
+    #[test]
+    fn the_play_button_goes_off_when_the_file_ends() {
+        let mut s = blank();
+        let data = std::sync::Arc::new(dreist_dsp::voice::SampleData { left: vec![0.0; 1000], right: None, sample_rate: 44100.0 });
+        let ptr = std::sync::Arc::as_ptr(&data) as usize;
+        s.audio = Some(Audio { data, buckets: Vec::new(), lanes: Vec::new(), timed: None });
+        s.previewing = true;
+        assert!(!s.preview_ended(None, None), "not started yet");
+        assert!(!s.preview_ended(Some((ptr, 10)), None));
+        assert!(s.preview_ended(None, None));
+        assert!(!s.previewing);
+        s.previewing = true;
+        s.loop_preview = true;
+        assert!(!s.preview_ended(Some((ptr, 10)), None));
+        assert!(!s.preview_ended(None, None), "a loop ends only when stopped");
     }
 
     /// Dreist #289: a REX loop plays in time in the slicer, and the play
@@ -1638,9 +1687,11 @@ mod tests {
         // slicer's own play or the browser's preview of the file.
         let ptr = std::sync::Arc::as_ptr(&data) as usize;
         let at = timed.slices[3] as u32 + 100;
-        assert_eq!(s.shown_frame(ptr, at, None), Some(comp[3] + 100));
+        let want = map_frame(at, &timed.slices.iter().map(|&f| f as u32).collect::<Vec<_>>(), timed.left.len() as u32, &comp, n);
+        assert!(want > comp[3] && want < comp[4]);
+        assert_eq!(s.shown_frame(ptr, at, None), Some(want));
         let browser = (ptr + 8, f.clone());
-        assert_eq!(s.shown_frame(ptr + 8, at, Some(&browser)), Some(comp[3] + 100));
+        assert_eq!(s.shown_frame(ptr + 8, at, Some(&browser)), Some(want));
         // A slice audition plays the slicer's own audio, frame for frame.
         let own = std::sync::Arc::as_ptr(&s.audio.as_ref().unwrap().data) as usize;
         assert_eq!(s.shown_frame(own, 1234, None), Some(1234));
