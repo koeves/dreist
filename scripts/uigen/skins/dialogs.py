@@ -37,7 +37,7 @@ def about():
 
 
 def preferences():
-    W, H = 502, 590
+    W, H = 502, 610
     rows = [("MultiButton", "Pattern editor right click opens menu"),
             ("ForceModeButton", "Forced layers fall through if none found"),
             ("AutoAssign", "Auto assign MIDI CC's to graphs for export"),
@@ -52,6 +52,7 @@ def preferences():
             ("RetardButton", "Use Audio Unit host timing correction"),
             ("SlicerEnterButton", "Enter key presses Done in the slicer"),
             ("EnvelopeEndButton", "One shot envelopes end at the end marker"),
+            ("ShapedWaveButton", "Shape the waveform with the amp envelope"),
             ("SaveSamplesButton", "Save samples with presets"),
             ("SliceInfoButton", "Keep slice info in the settings folder"),
             ("HintsButton", "Show hints")]

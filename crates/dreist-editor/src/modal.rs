@@ -40,11 +40,13 @@ use crate::{EditorError, err};
 pub const SLICER_ENTER_DONE: &str = "SlicerEnterPressesDone";
 /// #304: One shot envelopes are drawn to the end marker at the latest.
 pub const ENVELOPE_TO_END: &str = "EnvelopesEndAtEndMarker";
+/// The layer waveform is drawn shaped by the amp envelope (off by default).
+pub const AMP_SHAPED_WAVE: &str = "WaveShapedByAmpEnvelope";
 
 /// Presets save copies of their samples next to them (on by default).
 pub const SAVE_SAMPLES: &str = "SaveSamplesWithChunks";
 
-pub const TOGGLES: [(&str, &str, bool); 17] = [
+pub const TOGGLES: [(&str, &str, bool); 18] = [
     ("QuantizeREXButton", "AllocatorQuantizeREX", false),
     ("PreFadeButton", "AuxesArePreFade", false),
     ("MultiButton", "PatternEditorRightClickMode", false),
@@ -59,6 +61,7 @@ pub const TOGGLES: [(&str, &str, bool); 17] = [
     ("AutoAssign", "AutoMIDICC", true),
     ("SlicerEnterButton", SLICER_ENTER_DONE, false),
     ("EnvelopeEndButton", ENVELOPE_TO_END, true),
+    ("ShapedWaveButton", AMP_SHAPED_WAVE, false),
     ("SaveSamplesButton", SAVE_SAMPLES, true),
     ("SliceInfoButton", crate::options::SLICE_INFO_OPTION, false),
     ("HintsButton", crate::editor::tools_menu::HINTS_OPTION, true),

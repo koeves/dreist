@@ -4048,6 +4048,29 @@ fn ui_scale_applies_at_once_and_no_restores_it() {
     assert_eq!(ed.modals.options.int("LastEditorScaleFactor", 0), 100);
 }
 
+/// The "Shape the waveform with the amp envelope" checkbox: off by
+/// default, clear of the documents path row, and Finished turns the
+/// option on for the wave display.
+#[test]
+fn shaped_wave_option_is_a_preferences_checkbox() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    assert!(!ed.model.amp_shaped_wave, "off by default");
+    ed.modals.show(&mut ed.app, modal::Kind::Preferences);
+    let Some(p) = ed.modals.prefs_path() else { return };
+    let find = |ed: &Editor, n: &str| ed.app.ctrl(&p).and_then(|c| c.path_of(n)).map(|q| [p.clone(), q].concat()).unwrap_or_else(|| panic!("{n}"));
+    let cb = find(&ed, "ShapedWaveButton");
+    assert!(!ed.app.ctrl(&cb).unwrap().on);
+    let (cb_rect, docs) = (ed.app.abs_rect(&cb), ed.app.abs_rect(&find(&ed, "DocumentsPath")));
+    let menu = ed.app.abs_rect(&find(&ed, "RemMod"));
+    assert!(menu.y + menu.h <= docs.y, "the last menu {menu:?} clears the documents path {docs:?}");
+    assert!(cb_rect.y + cb_rect.h <= menu.y);
+    ed.handle(&UiEvent::Clicked { path: cb, name: "ShapedWaveButton".into(), id: 100000, on: true });
+    let ok = find(&ed, "ConfirmButton");
+    ed.handle(&UiEvent::Clicked { path: ok, name: "ConfirmButton".into(), id: 100007, on: false });
+    assert!(ed.modals.options.bool(modal::AMP_SHAPED_WAVE, false));
+    assert!(ed.model.amp_shaped_wave, "the wave display follows");
+}
+
 #[test]
 fn ui_style_applies_at_once() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
