@@ -94,6 +94,14 @@ impl Editor {
                     &[o.bool("ForcedLayersFallThrough", false) as i32 as f32, o.bool("SendActiveSensing", false) as i32 as f32],
                 );
                 self.outbox.push(m);
+                // Slice info saved from now on goes where the option says;
+                // files already saved stay where they are and are still read.
+                if !cfg!(test) {
+                    dreist_engine::gsa::configure(options::slice_info_places(&self.modals.options));
+                }
+                if !self.hints_shown() {
+                    self.app.hide_tooltip();
+                }
                 false
             }
             Request::SavePreset(fxchain::SaveRequest::Chain(t)) => {

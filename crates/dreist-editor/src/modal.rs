@@ -43,7 +43,10 @@ pub const ENVELOPE_TO_END: &str = "EnvelopesEndAtEndMarker";
 /// The layer waveform is drawn shaped by the amp envelope (off by default).
 pub const AMP_SHAPED_WAVE: &str = "WaveShapedByAmpEnvelope";
 
-pub const TOGGLES: [(&str, &str, bool); 15] = [
+/// Presets save copies of their samples next to them (on by default).
+pub const SAVE_SAMPLES: &str = "SaveSamplesWithChunks";
+
+pub const TOGGLES: [(&str, &str, bool); 18] = [
     ("QuantizeREXButton", "AllocatorQuantizeREX", false),
     ("PreFadeButton", "AuxesArePreFade", false),
     ("MultiButton", "PatternEditorRightClickMode", false),
@@ -59,6 +62,9 @@ pub const TOGGLES: [(&str, &str, bool); 15] = [
     ("SlicerEnterButton", SLICER_ENTER_DONE, false),
     ("EnvelopeEndButton", ENVELOPE_TO_END, true),
     ("ShapedWaveButton", AMP_SHAPED_WAVE, false),
+    ("SaveSamplesButton", SAVE_SAMPLES, true),
+    ("SliceInfoButton", crate::options::SLICE_INFO_OPTION, false),
+    ("HintsButton", crate::editor::tools_menu::HINTS_OPTION, true),
 ];
 pub const SHADING: [&str; 4] = ["Fixed", "Adaptive", "Cyclic", "Off"];
 pub const REMOVE_BEHAVIOUR: [&str; 4] = ["Prompt", "AlwaysClear", "NeverClear", "ClearOnModifier"];
