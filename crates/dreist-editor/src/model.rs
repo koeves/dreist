@@ -60,6 +60,9 @@ pub struct Model {
     /// Option [`crate::modal::ENVELOPE_TO_END`] (#304): a One shot layer's
     /// drawn envelope sustains to the end marker at the latest.
     pub envelope_to_end: bool,
+    /// Option [`crate::modal::AMP_SHAPED_WAVE`]: the layer waveform is
+    /// drawn scaled by the amp envelope, the unshaped wave faint behind it.
+    pub amp_shaped_wave: bool,
     /// `e_setModifiers` 0x26 ([re:6f7056] / [re:80578e], not saved):
     /// actions apply to all layers / all pads.
     pub all_layers: bool,
@@ -251,6 +254,7 @@ impl Model {
             memory: None,
             follow_playback: crate::options::Options::load().bool("PatternEditorFollow", false),
             envelope_to_end: crate::options::Options::load().bool(crate::modal::ENVELOPE_TO_END, true),
+            amp_shaped_wave: crate::options::Options::load().bool(crate::modal::AMP_SHAPED_WAVE, false),
             all_layers: false,
             all_pads: false,
             engine_sel: 0,
