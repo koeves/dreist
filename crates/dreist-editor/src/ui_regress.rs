@@ -2254,3 +2254,62 @@ fn the_browser_path_keeps_its_drive() {
     assert_eq!(b.nav_target(0), Some("D:\\Loops".into()));
     assert_eq!(b.nav_target(1), Some("D:\\Loops\\Breaks".into()));
 }
+
+/// Dreist #311: with Snap on, the End marker dragged near a slice lands on
+/// it, the slices beyond End showing faintly while it moves; Cmd (Ctrl)
+/// drags freely, and Snap off follows the pointer. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_snap_pulls_start_and_end_to_slices() {
+    use dreist_gui::app::MouseButton;
+    let (dir, _) = samples("slicer-snap");
+    let f = dir.join("ten seconds.wav");
+    let left: Vec<f32> = (0..441000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &left).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer with slices at 100000, 200000 and 300000");
+    assert!(d.s.ed.open_slicer(&f));
+    slide_slicer_in(&mut d);
+    {
+        let s = &mut d.s.ed.slicer;
+        s.mode = 0;
+        s.slices = [100_000u32, 200_000, 300_000].iter().map(|&p| dreist_dsp::slice::SlicePoint::manual(p, false)).collect();
+        s.analysis.start = 0;
+        s.analysis.end = 441_000;
+    }
+    d.app().dirty = true;
+    d.frame();
+    let wave = find(&mut d, "SliceWaveEditor").expect("wave");
+    let r = d.app().abs_rect(&wave);
+    let (x0, w) = (r.x as f32, r.w as f32);
+    let x_of = |f: u32| x0 + f as f32 / 441_000.0 * w;
+    let strip = r.y as f32 + 20.0;
+    let snap = d.app().root.path_of("SnapButton").expect("Snap button");
+    d.step("turn Snap on");
+    d.click(&snap);
+    assert!(d.s.ed.slicer.snap);
+    assert!(d.app().ctrl(&snap).is_some_and(|c| c.on), "the button shows it");
+    d.step("drag End to 5 px right of the slice at 200000");
+    d.drag((x_of(441_000) - 2.0, strip), (x_of(200_000) + 5.0, strip), 8);
+    assert_eq!(d.s.ed.slicer.analysis.end, 200_000);
+    d.step("drag Start to 4 px left of the slice at 100000");
+    d.drag((x_of(0) + 2.0, strip), (x_of(100_000) - 4.0, strip), 6);
+    assert_eq!(d.s.ed.slicer.analysis.start, 100_000);
+    d.step("Cmd-drag End near the slice at 300000: no snapping");
+    d.app().mods.cmd = true;
+    d.drag((x_of(200_000), strip), (x_of(300_000) + 5.0, strip), 6);
+    d.app().mods.cmd = false;
+    let e = d.s.ed.slicer.analysis.end;
+    assert!(e > 300_000 + 1000, "Cmd moves freely: {e}");
+    d.step("turn Snap off and drag End near the slice at 300000");
+    d.click(&snap);
+    assert!(!d.s.ed.slicer.snap);
+    d.move_to(x_of(e), strip);
+    d.press(MouseButton::Left);
+    d.move_to(x_of(300_000) - 5.0, strip);
+    d.release(MouseButton::Left);
+    let e = d.s.ed.slicer.analysis.end;
+    assert!(e < 300_000 - 1000, "Snap off follows the pointer: {e}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
