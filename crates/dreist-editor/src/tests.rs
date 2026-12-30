@@ -5097,6 +5097,15 @@ fn tools_menu_has_no_option_toggles() {
         assert!(!items.iter().any(|s| s.ends_with(label)), "{label} is in Preferences, not Tools: {items:?}");
     }
     assert_eq!(items.last().map(String::as_str), Some("Export as audio..."), "no trailing separator");
+    // The longer check box list clears the documents path row, and the
+    // panel fits the smallest window.
+    ed.modals.show(&mut ed.app, modal::Kind::Preferences);
+    let p = ed.modals.prefs_path().expect("Preferences");
+    let rect = |ed: &Editor, n: &str| ed.app.abs_rect(&[p.clone(), ed.app.ctrl(&p).and_then(|c| c.path_of(n)).unwrap_or_else(|| panic!("{n}"))].concat());
+    let (hints, menu, docs) = (rect(&ed, "HintsButton"), rect(&ed, "RemMod"), rect(&ed, "DocumentsPath"));
+    assert!(hints.y + hints.h <= menu.y && menu.y + menu.h <= docs.y, "{hints:?} {menu:?} {docs:?}");
+    let panel = ed.app.ctrl(&p).unwrap().children.iter().map(|c| c.rect.h).max().unwrap_or(0);
+    assert!(panel > 500 && panel <= dreist_gui::app::MIN_WINDOW.1, "the panel ({panel} px) fits the smallest window");
 }
 
 /// Open Preferences, set the check box `name` to `on`, press Finished.
