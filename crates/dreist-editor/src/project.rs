@@ -4,14 +4,14 @@
 //! `AudioFileName`s relative to it (backslash separated). Samples loaded
 //! from elsewhere (absolute paths) or belonging to another project's
 //! folder are copied in on save, as v2's "save with samples" does. With
-//! Tools › Save samples with presets off (option `SaveSamplesWithChunks`,
+//! Preferences › Save samples with presets off (option `SaveSamplesWithChunks`,
 //! [re:4139f8]) nothing is copied and `AudioFileName`s are full paths.
 
 use std::path::{Path, PathBuf};
 
 use dreist_formats::Node;
 
-/// Option `SaveSamplesWithChunks` (Tools › Save samples with presets; on
+/// Option `SaveSamplesWithChunks` (Preferences › Save samples with presets; on
 /// unless turned off, which keeps the samples where they are).
 pub fn embed_samples() -> bool {
     crate::options::Options::load().bool("SaveSamplesWithChunks", true)

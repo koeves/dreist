@@ -1704,7 +1704,7 @@ fn browser_lists_names_as_the_original() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Dreist #196: Tools › Show hints turned off from the menu (each frame
+/// Dreist #196: Preferences › Show hints turned off (each frame
 /// checked): hovering a button shows nothing, a knob still reads out its
 /// value; turned back on, the button's hint returns.
 #[test]
@@ -1713,17 +1713,6 @@ fn hints_can_be_turned_off() {
     use dreist_gui::keys::Key;
     let Some(mut d) = driver(1.0) else { return };
     d.s.ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, true);
-    let tools = d.app().root.path_of("ToolButton").expect("Tools");
-    let toggle = |d: &mut Driver<Hosted>| {
-        d.step("open Tools");
-        d.click(&tools);
-        let m = d.app().menu.clone().expect("Tools menu");
-        let i = m.items.iter().position(|s| s.ends_with("Show hints")).expect("Show hints");
-        d.step(format!("pick {}", m.items[i]));
-        d.app().menu = None;
-        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
-        d.frame();
-    };
     let hover = |d: &mut Driver<Hosted>, name: &str| {
         let p = d.app().root.path_of(name).unwrap_or_else(|| panic!("{name}"));
         let (x, y) = d.centre(&p);
@@ -1734,13 +1723,57 @@ fn hints_can_be_turned_off() {
         t
     };
     assert!(hover(&mut d, "PlayButton").is_some(), "the Play button's hint shows");
-    toggle(&mut d);
+    preference_checkbox(&mut d, "HintsButton", false);
     assert_eq!(hover(&mut d, "PlayButton"), None, "no hint with hints off");
     assert!(hover(&mut d, "GlobalGain").is_some_and(|t| t.contains(':')), "the master knob still reads out its value");
-    toggle(&mut d);
+    preference_checkbox(&mut d, "HintsButton", true);
     assert!(hover(&mut d, "PlayButton").is_some(), "hints back on");
     d.key(Key::Named("Escape"));
     d.assert_clean();
+}
+
+/// Tools › Preferences, click the check box `button` (it must show `!on`
+/// first) and press Finished, each frame checked.
+fn preference_checkbox(d: &mut Driver<Hosted>, button: &str, on: bool) {
+    let tools = d.app().root.path_of("ToolButton").expect("Tools");
+    d.step("open Tools");
+    d.click(&tools);
+    let m = d.app().menu.clone().expect("Tools menu");
+    assert_eq!(m.items[0], "Preferences");
+    d.step("pick Preferences");
+    d.app().menu = None;
+    d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: 0 });
+    run_slides(d);
+    let p = d.s.ed.modals.prefs_path().expect("Preferences");
+    let find = |d: &mut Driver<Hosted>, n: &str| [p.clone(), d.app().ctrl(&p).and_then(|c| c.path_of(n)).unwrap_or_else(|| panic!("{n}"))].concat();
+    let cb = find(d, button);
+    assert_eq!(d.app().ctrl(&cb).unwrap().on, !on, "{button} shows the current setting");
+    d.step(format!("click {button}"));
+    d.click(&cb);
+    assert_eq!(d.app().ctrl(&cb).unwrap().on, on, "{button} ticks");
+    let ok = find(d, "ConfirmButton");
+    d.step("press Finished");
+    d.click(&ok);
+    run_slides(d);
+    assert!(d.s.ed.modals.open.is_none(), "Preferences closed");
+}
+
+/// Runs the dialog slides to their end, as the window host does: at least
+/// 700 ms, then on until nothing animates (15 s at most).
+fn run_slides(d: &mut Driver<Hosted>) {
+    let t = std::time::Instant::now();
+    loop {
+        let evs = d.app().animate();
+        let idle = evs.is_empty();
+        for ev in evs {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        if (t.elapsed() >= std::time::Duration::from_millis(700) && idle && !d.app().needs_redraw()) || t.elapsed() >= std::time::Duration::from_secs(15) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// The modulation source buttons cut a long name at the end without "...",
@@ -1769,37 +1802,19 @@ fn source_buttons_cut_names_without_an_ellipsis() {
     d.assert_clean();
 }
 
-/// Dreist #172: Tools › Keep slice info in the settings folder, picked
-/// from the menu (each frame checked), shows its check mark; the slicer's
-/// Done then saves into that folder, not next to the sample.
+/// Dreist #172: Preferences › Keep slice info in the settings folder
+/// turned on (each frame checked); the slicer's Done then saves into that
+/// folder, not next to the sample.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn slice_info_folder_option() {
-    use dreist_gui::keys::Key;
     let (dir, files) = samples("slice-info");
     let store = dir.join("Slice Info Store");
     let places = dreist_engine::gsa::Places { folder: Some(store.clone()), keep: true };
     dreist_engine::gsa::with_places(places.clone(), || {
         let Some(mut d) = driver(1.0) else { return };
-        let tools = d.app().root.path_of("ToolButton").expect("Tools");
-        let label = "Keep slice info in the settings folder";
-        let item = |d: &mut Driver<Hosted>| {
-            d.step("open Tools");
-            d.click(&tools);
-            let m = d.app().menu.clone().expect("Tools menu");
-            let i = m.items.iter().position(|s| s.ends_with(label)).expect("menu item");
-            (m, i)
-        };
-        let (m, i) = item(&mut d);
-        assert_eq!(m.items[i], label, "off by default");
-        d.step("pick it");
-        d.app().menu = None;
-        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
-        d.frame();
-        let (m, i) = item(&mut d);
-        assert!(m.items[i].starts_with(dreist_gui::menu::CHECK), "checked: {:?}", m.items[i]);
-        d.key(Key::Named("Escape"));
-        d.frame();
+        preference_checkbox(&mut d, "SliceInfoButton", true);
+        assert!(d.s.ed.modals.options.bool(crate::options::SLICE_INFO_OPTION, false));
         d.step("open the slicer and press Done");
         assert!(d.s.ed.open_slicer(&files[1]));
         d.settle(30);

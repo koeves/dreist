@@ -94,6 +94,13 @@ impl Editor {
                     &[o.bool("ForcedLayersFallThrough", false) as i32 as f32, o.bool("SendActiveSensing", false) as i32 as f32],
                 );
                 self.outbox.push(m);
+                // The slice info and hints options take effect at once.
+                if !cfg!(test) {
+                    dreist_engine::gsa::configure(options::slice_info_places(&self.modals.options));
+                }
+                if !self.hints_shown() {
+                    self.app.hide_tooltip();
+                }
                 false
             }
             Request::SavePreset(fxchain::SaveRequest::Chain(t)) => {
