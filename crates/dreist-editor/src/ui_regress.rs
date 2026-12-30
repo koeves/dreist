@@ -599,6 +599,84 @@ fn envelope_attack_meets_its_handle() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The waveform shaped by the amp envelope (Preferences option, off by
+/// default): with a sustain of 0.25 the full-colour wave reaches a quarter
+/// of its height and the unshaped wave shows faintly behind it; editing the
+/// sustain back to 1 redraws the full wave. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn amp_envelope_shapes_the_waveform() {
+    let (dir, _) = samples("shaped-wave");
+    // 2 s at ±0.9 every other frame: each column spans ±0.9.
+    let f = dir.join("square.wav");
+    let v: Vec<f32> = (0..88_200).map(|k| if k % 2 == 0 { 0.9 } else { -0.9 }).collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("a gated layer with sustain 0.25");
+    let e = d.s.ed.model.engine;
+    d.s.ed
+        .model
+        .layer_mut(e, 0, 0)
+        .set("AudioFileName", f.to_string_lossy())
+        .set("PlaybackMode", "Gated")
+        .set("AmpEnvAttack", 0.0)
+        .set("AmpEnvDecay", 0.0)
+        .set("AmpEnvSustain", 0.25)
+        .set("AmpEnvRelease", 0.0);
+    d.s.ed.sync();
+    d.app().dirty = true;
+    d.frame();
+    // The envelope overlays off, so only the wave is drawn.
+    for name in ["ShowAmpEnvButton", "ShowFreeEnvButton"] {
+        let b = layer_zoom_button(&d.app().root, name, &mut Vec::new()).unwrap_or_else(|| panic!("{name}"));
+        d.step(format!("turn {name} off"));
+        d.click(&b);
+    }
+    let wp = find(&mut d, "LayerWaveDisplay").expect("layer wave display");
+    let r = d.app().abs_rect(&wp);
+    let top = r.y + crate::timeline::WAVE_TOP as i32;
+    let lane_h = (r.y + r.h - top) / 2;
+    let (x, centre) = ((r.x + r.w / 2) as u32, top + lane_h / 2);
+    let at = |d: &mut Driver<Hosted>, level: f32| {
+        let img = d.s.ed.render_frame(1.0).clone();
+        img.pixel(x, (centre as f32 - level * lane_h as f32 / 2.0) as u32).unwrap()
+    };
+    let diff = |a: dreist_gui::tiny_skia::PremultipliedColorU8, b: dreist_gui::tiny_skia::PremultipliedColorU8| {
+        [a.red().abs_diff(b.red()), a.green().abs_diff(b.green()), a.blue().abs_diff(b.blue())].into_iter().max().unwrap()
+    };
+    let line = at(&mut d, 0.6);
+    assert_eq!(diff(line, at(&mut d, 0.1)), 0, "option off: the full wave");
+    d.step("turn the option on");
+    d.s.ed.modals.options.set(crate::modal::AMP_SHAPED_WAVE, true);
+    d.s.ed.sync();
+    d.frame();
+    assert_eq!(diff(line, at(&mut d, 0.1)), 0, "inside the sustain level: full colour");
+    let ghost = at(&mut d, 0.6);
+    assert!(diff(ghost, line) > 30, "above the sustain level: not full colour");
+    assert!(diff(ghost, at(&mut d, 0.97)) > 8, "the unshaped wave shows faintly");
+    d.step("edit the sustain to 1");
+    d.s.ed.model.layer_mut(e, 0, 0).set("AmpEnvSustain", 1.0);
+    d.s.ed.sync();
+    d.frame();
+    assert_eq!(diff(line, at(&mut d, 0.6)), 0, "the wave redraws at full height");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn layer_zoom_button(c: &Ctrl, name: &str, path: &mut Vec<usize>) -> Option<Vec<usize>> {
+    if c.name == name && c.attr("layerZoom").is_some() {
+        return Some(path.clone());
+    }
+    for (i, k) in c.children.iter().enumerate() {
+        path.push(i);
+        if let Some(p) = layer_zoom_button(k, name, path) {
+            return Some(p);
+        }
+        path.pop();
+    }
+    None
+}
+
 fn by_overload(c: &Ctrl, overload: &str, path: &mut Vec<usize>) -> Option<Vec<usize>> {
     if c.overload == overload && c.visible {
         return Some(path.clone());

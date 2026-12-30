@@ -307,6 +307,7 @@ impl Editor {
     /// Bring every control in line with the model.
     pub fn sync(&mut self) {
         self.model.envelope_to_end = self.modals.options.bool(crate::modal::ENVELOPE_TO_END, true);
+        self.model.amp_shaped_wave = self.modals.options.bool(crate::modal::AMP_SHAPED_WAVE, false);
         // Only the controls whose state the panels change are repainted.
         let before = self.app.marks();
         // A new pad / layer selection shows that layer again.
