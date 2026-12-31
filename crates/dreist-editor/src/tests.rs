@@ -3488,24 +3488,18 @@ fn modulator_retrigger_flashes_its_source_button() {
 }
 
 #[test]
-fn dialogs_slide_in_from_the_top_and_out() {
+fn dialogs_show_and_go_at_once() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     let Some(ov) = ed.app.root.path_of("PreferencesOverlay") else { return };
     let dialog = [ov.clone(), vec![0]].concat();
     ed.show_modal("preferences");
     assert!(ed.app.ctrl(&ov).unwrap().visible);
-    assert!(ed.app.ctrl(&dialog).unwrap().rect.y < 0, "starts above the window");
-    std::thread::sleep(std::time::Duration::from_millis(520));
-    ed.animate();
     let r = ed.app.ctrl(&dialog).unwrap().rect;
-    assert_eq!(r.y, 0);
+    assert_eq!(r.y, 0, "in its place at once");
     assert_eq!(r.x, ed.app.ctrl(&ov).unwrap().rect.w / 2 - r.w / 2);
     let cancel = (ed.app.ctrl(&ov).unwrap()).path_of("CancelButton").map(|p| [ov.clone(), p].concat()).expect("cancel");
     ed.handle(&UiEvent::Clicked { path: cancel, name: "CancelButton".into(), id: 0, on: false });
-    assert!(ed.app.ctrl(&ov).unwrap().visible, "visible while sliding out");
-    std::thread::sleep(std::time::Duration::from_millis(520));
-    ed.animate();
-    assert!(!ed.app.ctrl(&ov).unwrap().visible);
+    assert!(!ed.app.ctrl(&ov).unwrap().visible, "gone at once");
 }
 
 #[test]
@@ -5141,14 +5135,11 @@ fn prefs_set(ed: &mut Editor, name: &str, on: bool) {
     ed.handle(&UiEvent::Clicked { path: cb, name: name.into(), id: 100000, on });
     let ok = find(ed, "ConfirmButton");
     ed.handle(&UiEvent::Clicked { path: ok, name: "ConfirmButton".into(), id: 100007, on: false });
-    prefs_slide_out(ed);
+    prefs_closed(ed);
 }
 
-/// Let the closed Preferences panel slide out of the way.
-fn prefs_slide_out(ed: &mut Editor) {
-    ed.sync();
-    std::thread::sleep(std::time::Duration::from_millis(modal::DIALOG_MS as u64 + 80));
-    ed.animate();
+/// The closed Preferences panel goes.
+fn prefs_closed(ed: &mut Editor) {
     ed.sync();
 }
 
@@ -5161,7 +5152,7 @@ fn prefs_box(ed: &mut Editor, name: &str) -> bool {
     let on = ed.app.ctrl(&cb).unwrap().on;
     let cancel = ed.app.ctrl(&p).and_then(|c| c.path_of("CancelButton")).map(|q| [p.clone(), q].concat()).expect("Cancel");
     ed.handle(&UiEvent::Clicked { path: cancel, name: "CancelButton".into(), id: 100008, on: false });
-    prefs_slide_out(ed);
+    prefs_closed(ed);
     on
 }
 

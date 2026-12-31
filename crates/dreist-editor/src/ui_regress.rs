@@ -60,7 +60,7 @@ fn toggle_preference(d: &mut Driver<Hosted>, name: &str) -> bool {
     d.step("pick Preferences");
     d.app().menu = None;
     d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
-    slide(d);
+    d.frame();
     let p = d.s.ed.modals.prefs_path().expect("Preferences panel");
     let at = |d: &mut Driver<Hosted>, n: &str| [p.clone(), d.app().ctrl(&p).and_then(|c| c.path_of(n)).unwrap_or_else(|| panic!("{n}"))].concat();
     let cb = at(d, name);
@@ -71,20 +71,8 @@ fn toggle_preference(d: &mut Driver<Hosted>, name: &str) -> bool {
     let ok = at(d, "ConfirmButton");
     d.step("press Finished");
     d.click(&ok);
-    slide(d);
+    d.frame();
     was
-}
-
-/// Frames, each checked, while a dialog slides in or out.
-fn slide(d: &mut Driver<Hosted>) {
-    let t = std::time::Instant::now();
-    while t.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 100) {
-        for ev in d.app().animate() {
-            d.s.ed.handle(&ev);
-        }
-        d.frame();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
 }
 
 /// Controls a sweep leaves alone.
@@ -2458,17 +2446,6 @@ fn dialog_shade_follows_the_window_size() {
     for which in ["audio", "midi", "preferences", "about"] {
         let Some(mut d) = driver(1.0) else { return };
         d.resize(1800, 1100);
-        let slide = |d: &mut Driver<Hosted>| {
-            let t = std::time::Instant::now();
-            while t.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 100) {
-                d.s.ed.animate();
-                d.frame();
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            // The slide's end, however long the frames took.
-            d.s.ed.animate();
-            d.frame();
-        };
         // Points near the right and bottom edges, outside any dialog.
         let corners = |d: &mut Driver<Hosted>| {
             let (w, h) = d.app().size();
@@ -2495,14 +2472,46 @@ fn dialog_shade_follows_the_window_size() {
         let bare: Vec<u32> = pts.iter().map(|p| lum(&mut d, *p)).collect();
         d.step(format!("open {which}"));
         d.s.ed.show_modal(which);
-        slide(&mut d);
+        d.frame();
         check(&mut d, "at 1800x1100", &bare);
         d.resize(2000, 1200);
-        slide(&mut d);
+        d.frame();
         check(&mut d, "resized open to 2000x1200", &[]);
         d.resize(1300, 800);
-        slide(&mut d);
+        d.frame();
         check(&mut d, "resized open to 1300x800", &[]);
+        d.assert_clean();
+    }
+}
+
+/// Dialogs show at once and go at once: the first frame after opening shows
+/// the dialog in its place over the shade, and the first frame after closing
+/// shows the window without them (every frame checked).
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn dialogs_show_and_go_at_once() {
+    for which in ["preferences", "about", "audio", "midi", "export"] {
+        let Some(mut d) = driver(1.0) else { return };
+        let bare = d.s.ed.render_frame(1.0).clone();
+        d.step(format!("open {which}"));
+        d.s.ed.show_modal(which);
+        d.frame();
+        let Some(o) = d.s.ed.app.root.children.iter().position(|c| c.overload == "ModalOverlay" && c.visible).map(|i| vec![i]) else { continue };
+        let root = d.app().root.rect;
+        let panel = d.app().abs_rect(&[o.clone(), vec![0]].concat());
+        assert_eq!(panel.y, 0, "{which}: the dialog is in its place at once");
+        assert!((panel.x + panel.w / 2 - root.w / 2).abs() <= 1, "{which}: the dialog is centred");
+        assert!(!d.app().needs_redraw(), "{which}: nothing left to draw");
+        // The dialog is drawn: a pixel inside it differs from the bare window.
+        let (x, y) = ((panel.x + panel.w / 2) as u32, (panel.y + panel.h / 2) as u32);
+        assert_ne!(d.s.ed.render_frame(1.0).pixel(x, y), bare.pixel(x, y), "{which}: drawn on the first frame");
+        d.step(format!("close {which}"));
+        d.s.ed.modals.open = None;
+        d.s.ed.devices.open = None;
+        d.s.ed.sync();
+        d.frame();
+        assert!(!d.s.ed.app.root.children.iter().any(|c| c.overload == "ModalOverlay" && c.visible), "{which}: gone on the first frame");
+        assert!(d.s.ed.render_frame(1.0).data() == bare.data(), "{which}: the window as before");
         d.assert_clean();
     }
 }
