@@ -2448,3 +2448,55 @@ fn device_settings_open_over_a_stuck_scan() {
     assert_eq!(d.s.ed.devices.midi_ports().inputs, ["Keys"], "the ports fill in");
     d.assert_clean();
 }
+
+/// A dialog's slide at the reported window (1218x730, display scale 2)
+/// repaints only where the dialog was and goes, never the whole window,
+/// for each step as the window's tick runs it. `SLIDE_TIMES=1` prints the
+/// frame times (`--release --nocapture`).
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn dialog_slides_repaint_only_the_dialog() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(crate::project::new_document())) else { return };
+    ed.app.resize(1218, 730);
+    ed.app.dirty = true;
+    // Idle meters settle first (as in a window open for a while).
+    for _ in 0..2000 {
+        ed.update_meters(&Default::default());
+    }
+    let _ = ed.render_frame(2.0);
+    let run = |ed: &mut Editor, what: &str| {
+        let (mut times, mut parts) = (Vec::new(), 0);
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 50) {
+            ed.set_playback_at(false, [None; 8], &[], None);
+            ed.update_meters(&Default::default());
+            ed.animate();
+            let full = ed.app.dirty;
+            let t = std::time::Instant::now();
+            let _ = ed.render_frame(2.0);
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+            let (w, h) = ed.app.size();
+            let area: i32 = ed.app.frame_damage.as_ref().map_or(w * h, |d| d.iter().map(|r| r.w * r.h).sum());
+            if !full && area * 10 < w * h * 7 {
+                parts += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        if std::env::var("SLIDE_TIMES").is_ok() {
+            times.sort_by(f64::total_cmp);
+            let mean = times.iter().sum::<f64>() / times.len() as f64;
+            println!("{what}: {} frames, mean {mean:.1} ms, median {:.1} ms, worst {:.1} ms", times.len(), times[times.len() / 2], times[times.len() - 1]);
+        }
+        // The shade appearing or going draws the window: the first and
+        // the last step.
+        assert!(parts + 2 >= times.len() && times.len() > 5, "{what}: {parts} of {} steps repainted a part", times.len());
+    };
+    for which in ["preferences", "audio", "midi", "about", "preferences"] {
+        ed.show_modal(which);
+        run(&mut ed, &format!("{which} slides in"));
+        ed.modals.open = None;
+        ed.devices.open = None;
+        ed.sync();
+        run(&mut ed, &format!("{which} slides out"));
+    }
+}
