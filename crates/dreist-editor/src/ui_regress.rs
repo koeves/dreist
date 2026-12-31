@@ -2487,9 +2487,11 @@ fn dialog_slides_repaint_only_the_dialog() {
             let mean = times.iter().sum::<f64>() / times.len() as f64;
             println!("{what}: {} frames, mean {mean:.1} ms, median {:.1} ms, worst {:.1} ms", times.len(), times[times.len() / 2], times[times.len() - 1]);
         }
-        // The shade appearing or going draws the window: the first and
-        // the last step.
-        assert!(parts + 2 >= times.len() && times.len() > 5, "{what}: {parts} of {} steps repainted a part", times.len());
+        // The window draws when the shade appears (the first step in) and
+        // when a slide out starts and ends. A slow (debug) build may fit
+        // only two steps in the slide.
+        let whole = if what.ends_with(" in") { 1 } else { 2 };
+        assert!(parts + whole >= times.len() && times.len() >= 2, "{what}: {parts} of {} steps repainted a part", times.len());
     };
     for which in ["preferences", "audio", "midi", "about", "preferences"] {
         ed.show_modal(which);
