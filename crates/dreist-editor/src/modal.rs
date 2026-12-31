@@ -138,10 +138,8 @@ pub struct Modals {
     /// Export panel's Export button was pressed (the editor asks for a path).
     pub export_requested: bool,
     pub open: Option<Kind>,
-    /// The panel on screen (sliding in, shown or sliding out).
+    /// The panel on screen.
     shown: Option<Kind>,
-    /// `shown` is sliding out.
-    closing: bool,
     /// Preferences being edited (written on Confirm).
     staged: Options,
     pub options: Options,
@@ -176,67 +174,39 @@ pub const DOCS_BROWSE_TITLE: &str = "Please choose a new documents folder";
 /// scale was applied.
 pub const KEEP_SCALE: &str = "Do you want to keep this UI scaling ratio?";
 
-/// Dialog slide tags (`UiEvent::Animated`).
-pub(crate) const DIALOG_IN: u32 = 0xd1a0;
-pub(crate) const DIALOG_OUT: u32 = 0xd1a1;
-/// Slide in / out duration used by every dialog (0x43fa0000).
-pub(crate) const DIALOG_MS: f32 = 500.0;
-
-/// [re:56a48f] with the top
-/// edge (every caller): the dialog starts above the window, x centred
-/// (W/2 − w/2), and slides down to y = 0 (exponential).
-pub(crate) fn slide_in(app: &mut App, overlay: &[usize]) {
+/// Show a dialog at once, centred across the window at the top edge
+/// ([re:56a48f] places it there at the end of its slide, which is left out).
+pub(crate) fn place(app: &mut App, overlay: &[usize]) {
     let w = app.ctrl(overlay).map(|c| c.rect.w).unwrap_or(0);
     let mut p = overlay.to_vec();
     p.push(0);
     let Some(r) = app.ctrl(&p).map(|c| c.rect) else { return };
-    let x = w / 2 - r.w / 2;
-    app.animate_rect(&p, Rect::new(x, -r.h, r.w, r.h), Rect::new(x, 0, r.w, r.h), DIALOG_MS, dreist_gui::collapse::exponential, DIALOG_IN);
+    if let Some(c) = app.ctrl_mut(&p) {
+        c.set_rect(Rect::new(w / 2 - r.w / 2, 0, r.w, r.h));
+    }
+    app.dirty = true;
 }
 
-/// Slide out [re:2e49b1] (top edge, logarithmic):
-/// back above the window; the shade goes when it finishes.
-pub(crate) fn slide_out(app: &mut App, overlay: &[usize]) {
-    let mut p = overlay.to_vec();
-    p.push(0);
-    let Some(r) = app.ctrl(&p).map(|c| c.rect) else { return };
-    app.animate_rect(&p, r, Rect::new(r.x, -r.h, r.w, r.h), DIALOG_MS, dreist_gui::collapse::curve, DIALOG_OUT);
-}
-
-/// One dialog's slide state (for dialogs other than the `Modals` trio).
+/// One dialog's state (for dialogs other than the `Modals` trio).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Slide {
     shown: bool,
-    closing: bool,
 }
 
 impl Slide {
-    /// Start sliding in / out to follow `open`; whether the overlay shows.
+    /// Show or hide the dialog at once to follow `open`; whether the
+    /// overlay shows.
     pub fn sync(&mut self, app: &mut App, overlay: &[usize], open: bool) -> bool {
         if open && !self.shown {
-            slide_in(app, overlay);
-            self.shown = true;
-            self.closing = false;
-        } else if !open && self.shown && !self.closing {
-            slide_out(app, overlay);
-            self.closing = true;
-        }
-        self.shown
-    }
-
-    /// The slide-out finished: hide.
-    pub fn animated(&mut self, app: &mut App, overlay: &[usize], ev: &UiEvent) -> bool {
-        match ev {
-            UiEvent::Animated { path, tag: DIALOG_OUT } if self.closing && path.starts_with(overlay) => {
-                self.shown = false;
-                self.closing = false;
-                if let Some(o) = app.ctrl_mut(overlay) {
-                    o.visible = false;
-                }
-                true
+            place(app, overlay);
+        } else if !open && self.shown {
+            if let Some(o) = app.ctrl_mut(overlay) {
+                o.visible = false;
             }
-            _ => false,
+            app.dirty = true;
         }
+        self.shown = open;
+        self.shown
     }
 }
 
@@ -301,7 +271,6 @@ impl Modals {
             export_requested: false,
             open: None,
             shown: None,
-            closing: false,
             staged: options.clone(),
             options,
             scale_trial: None,
@@ -358,19 +327,15 @@ impl Modals {
     }
 
     pub fn sync(&mut self, app: &mut App) {
-        // Slide the shown dialog out when it closed or another opened, then
-        // the new one in.
-        if self.shown.is_some() && self.shown != self.open && !self.closing {
-            if let Some(p) = self.shown.and_then(|k| self.path(k).cloned()) {
-                slide_out(app, &p);
-                self.closing = true;
-            } else {
-                self.shown = None;
-            }
+        // The shown dialog goes at once when it closed or another opened,
+        // and the new one shows at once.
+        if self.shown.is_some() && self.shown != self.open {
+            self.shown = None;
+            app.dirty = true;
         }
         if self.shown.is_none() {
             if let Some(p) = self.open.and_then(|k| self.path(k).cloned()) {
-                slide_in(app, &p);
+                place(app, &p);
                 self.shown = self.open;
             }
         }
@@ -641,14 +606,6 @@ impl Modals {
             }
             if app.menu.is_none() {
                 self.keep_scale(true);
-            }
-        }
-        if let UiEvent::Animated { path, tag: DIALOG_OUT } = ev {
-            if self.closing && self.shown.and_then(|k| self.path(k)).is_some_and(|p| path.starts_with(p)) {
-                self.closing = false;
-                self.shown = None;
-                self.sync(app);
-                return true;
             }
         }
         let Some(k) = self.open else { return false };

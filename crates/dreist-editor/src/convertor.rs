@@ -73,11 +73,6 @@ impl Convertor {
 
     /// Returns whether the event was the panel's.
     pub fn handle(&mut self, app: &mut App, model: &mut Model, ev: &UiEvent, out: &mut Vec<Command>) -> bool {
-        if let Some(p) = self.overlay.clone() {
-            if self.slide.animated(app, &p, ev) {
-                return true;
-            }
-        }
         if !self.open {
             return false;
         }

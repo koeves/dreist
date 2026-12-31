@@ -337,11 +337,6 @@ impl FileFind {
 
     /// Returns (changed, rebuild needed).
     pub fn handle(&mut self, app: &mut App, model: &mut Model, ev: &UiEvent) -> (bool, bool) {
-        if let Some(p) = self.overlay.clone() {
-            if self.slide.animated(app, &p, ev) {
-                return (true, false);
-            }
-        }
         if !self.open {
             return (false, false);
         }
