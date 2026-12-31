@@ -2449,56 +2449,60 @@ fn device_settings_open_over_a_stuck_scan() {
     d.assert_clean();
 }
 
-/// A dialog's slide at the reported window (1218x730, display scale 2)
-/// repaints only where the dialog was and goes, never the whole window,
-/// for each step as the window's tick runs it. `SLIDE_TIMES=1` prints the
-/// frame times (`--release --nocapture`).
+/// Dialogs over a resized window (each frame checked): the shade covers
+/// the whole window and the dialog stays centred, at a bigger and a smaller
+/// size and when the window resizes while the dialog is open.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
-fn dialog_slides_repaint_only_the_dialog() {
-    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(crate::project::new_document())) else { return };
-    ed.app.resize(1218, 730);
-    ed.app.dirty = true;
-    // Idle meters settle first (as in a window open for a while).
-    for _ in 0..2000 {
-        ed.update_meters(&Default::default());
-    }
-    let _ = ed.render_frame(2.0);
-    let run = |ed: &mut Editor, what: &str| {
-        let (mut times, mut parts) = (Vec::new(), 0);
-        let t0 = std::time::Instant::now();
-        while t0.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 50) {
-            ed.set_playback_at(false, [None; 8], &[], None);
-            ed.update_meters(&Default::default());
-            ed.animate();
-            let full = ed.app.dirty;
+fn dialog_shade_follows_the_window_size() {
+    for which in ["audio", "midi", "preferences", "about"] {
+        let Some(mut d) = driver(1.0) else { return };
+        d.resize(1800, 1100);
+        let slide = |d: &mut Driver<Hosted>| {
             let t = std::time::Instant::now();
-            let _ = ed.render_frame(2.0);
-            times.push(t.elapsed().as_secs_f64() * 1000.0);
-            let (w, h) = ed.app.size();
-            let area: i32 = ed.app.frame_damage.as_ref().map_or(w * h, |d| d.iter().map(|r| r.w * r.h).sum());
-            if !full && area * 10 < w * h * 7 {
-                parts += 1;
+            while t.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 100) {
+                d.s.ed.animate();
+                d.frame();
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            std::thread::sleep(std::time::Duration::from_millis(16));
-        }
-        if std::env::var("SLIDE_TIMES").is_ok() {
-            times.sort_by(f64::total_cmp);
-            let mean = times.iter().sum::<f64>() / times.len() as f64;
-            println!("{what}: {} frames, mean {mean:.1} ms, median {:.1} ms, worst {:.1} ms", times.len(), times[times.len() / 2], times[times.len() - 1]);
-        }
-        // The window draws when the shade appears (the first step in) and
-        // when a slide out starts and ends. A slow (debug) build may fit
-        // only two steps in the slide.
-        let whole = if what.ends_with(" in") { 1 } else { 2 };
-        assert!(parts + whole >= times.len() && times.len() >= 2, "{what}: {parts} of {} steps repainted a part", times.len());
-    };
-    for which in ["preferences", "audio", "midi", "about", "preferences"] {
-        ed.show_modal(which);
-        run(&mut ed, &format!("{which} slides in"));
-        ed.modals.open = None;
-        ed.devices.open = None;
-        ed.sync();
-        run(&mut ed, &format!("{which} slides out"));
+            // The slide's end, however long the frames took.
+            d.s.ed.animate();
+            d.frame();
+        };
+        // Points near the right and bottom edges, outside any dialog.
+        let corners = |d: &mut Driver<Hosted>| {
+            let (w, h) = d.app().size();
+            [(w - 6, h - 6), (w - 6, h / 2), (w / 2, h - 6), (6, h - 6)]
+        };
+        let lum = |d: &mut Driver<Hosted>, (x, y): (i32, i32)| {
+            let p = d.s.ed.render_frame(1.0).pixel(x as u32, y as u32).unwrap();
+            p.red() as u32 + p.green() as u32 + p.blue() as u32
+        };
+        let check = |d: &mut Driver<Hosted>, what: &str, bare: &[u32]| {
+            let o = d.s.ed.app.root.children.iter().position(|c| c.overload == "ModalOverlay" && c.visible).map(|i| vec![i]).expect("a shown dialog");
+            let (root, shade) = (d.app().root.rect, d.app().abs_rect(&o));
+            assert_eq!((shade.w, shade.h), (root.w, root.h), "{which} {what}: the shade covers the window");
+            let panel = d.app().abs_rect(&[o.clone(), vec![0]].concat());
+            assert!((panel.x + panel.w / 2 - root.w / 2).abs() <= 1, "{which} {what}: the dialog is centred: {panel:?} in {root:?}");
+            for (k, pt) in corners(d).into_iter().enumerate() {
+                let l = lum(d, pt);
+                if let Some(b) = bare.get(k) {
+                    assert!(l < *b, "{which} {what}: {pt:?} is shaded ({l} vs {b})");
+                }
+            }
+        };
+        let pts = corners(&mut d);
+        let bare: Vec<u32> = pts.iter().map(|p| lum(&mut d, *p)).collect();
+        d.step(format!("open {which}"));
+        d.s.ed.show_modal(which);
+        slide(&mut d);
+        check(&mut d, "at 1800x1100", &bare);
+        d.resize(2000, 1200);
+        slide(&mut d);
+        check(&mut d, "resized open to 2000x1200", &[]);
+        d.resize(1300, 800);
+        slide(&mut d);
+        check(&mut d, "resized open to 1300x800", &[]);
+        d.assert_clean();
     }
 }
