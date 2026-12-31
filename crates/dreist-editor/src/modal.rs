@@ -29,6 +29,7 @@
 //! next time you start Dreist" once per panel showing.
 
 use dreist_gui::app::{App, MouseKind, UiEvent};
+use dreist_gui::ctrl::Anchor;
 use dreist_gui::paint::{Painter, RectF};
 use dreist_gui::render::Renderer;
 use dreist_gui::{Colour, Ctrl, Rect, Skin};
@@ -40,8 +41,13 @@ use crate::{EditorError, err};
 pub const SLICER_ENTER_DONE: &str = "SlicerEnterPressesDone";
 /// #304: One shot envelopes are drawn to the end marker at the latest.
 pub const ENVELOPE_TO_END: &str = "EnvelopesEndAtEndMarker";
+/// The layer waveform is drawn shaped by the amp envelope (off by default).
+pub const AMP_SHAPED_WAVE: &str = "WaveShapedByAmpEnvelope";
 
-pub const TOGGLES: [(&str, &str, bool); 14] = [
+/// Presets save copies of their samples next to them (on by default).
+pub const SAVE_SAMPLES: &str = "SaveSamplesWithChunks";
+
+pub const TOGGLES: [(&str, &str, bool); 18] = [
     ("QuantizeREXButton", "AllocatorQuantizeREX", false),
     ("PreFadeButton", "AuxesArePreFade", false),
     ("MultiButton", "PatternEditorRightClickMode", false),
@@ -56,6 +62,10 @@ pub const TOGGLES: [(&str, &str, bool); 14] = [
     ("AutoAssign", "AutoMIDICC", true),
     ("SlicerEnterButton", SLICER_ENTER_DONE, false),
     ("EnvelopeEndButton", ENVELOPE_TO_END, true),
+    ("ShapedWaveButton", AMP_SHAPED_WAVE, false),
+    ("SaveSamplesButton", SAVE_SAMPLES, true),
+    ("SliceInfoButton", crate::options::SLICE_INFO_OPTION, false),
+    ("HintsButton", crate::editor::tools_menu::HINTS_OPTION, true),
 ];
 pub const SHADING: [&str; 4] = ["Fixed", "Adaptive", "Cyclic", "Off"];
 pub const REMOVE_BEHAVIOUR: [&str; 4] = ["Prompt", "AlwaysClear", "NeverClear", "ClearOnModifier"];
@@ -236,6 +246,9 @@ pub(crate) fn overlay(skin: &mut Skin, root: &mut Ctrl, rel: &str, name: &str) -
     let Some(mut panel) = skin.load_skin(&rel).map_err(err)?.children.into_iter().next() else { return Ok(None) };
     let (pw, ph) = (panel.rect.w.min(w), panel.rect.h.min(h));
     panel.set_rect(Rect::new((w - pw) / 2, (h - ph) / 2, pw, ph));
+    // The dialog stays centred across the window, at its own size.
+    panel.anchors[0] = (Anchor::Center, 0.0);
+    panel.anchors[2] = (Anchor::Center, 0.0);
     let mut o = Ctrl {
         class: "CtrlPanel".into(),
         name: name.into(),
@@ -245,6 +258,8 @@ pub(crate) fn overlay(skin: &mut Skin, root: &mut Ctrl, rel: &str, name: &str) -
         zorder: 1001,
         visible: false,
         enabled: true,
+        // The shade covers the whole window at any size.
+        anchors: dreist_gui::ctrl::anchors_fill(),
         ..Ctrl::default()
     };
     o.children.push(panel);

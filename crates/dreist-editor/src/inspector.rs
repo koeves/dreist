@@ -1123,6 +1123,13 @@ impl Inspector {
         // Frame at column edge x, in f64: a long file has more frames than
         // f32 resolves.
         let frame_of = |x: f32| (v0 as f64 + x as f64 / w.max(1.0) as f64 * vl as f64) * span as f64;
+        // Option AMP_SHAPED_WAVE: the played part (start to end marker)
+        // scaled by the amp envelope, the unshaped wave faint behind it.
+        let mode = model.layer_node(e, pad, l).and_then(|n| n.attr("PlaybackMode")).map_or("OneShot", dreist_dsp::voice::PlaybackMode::canonical).to_string();
+        let amp_pts = model.amp_shaped_wave.then(|| {
+            let (start_t, end_t) = (m.start as f32 / pk.rate, (m.end.max(1) - 1) as f32 / pk.rate);
+            envelope_points(model, e, pad, l, true, &mode, start_t, end_t)
+        });
         for k in 0..lanes {
             let ly = wy + k as f32 * lane_h;
             for x in 0..cols {
@@ -1130,16 +1137,27 @@ impl Inspector {
                 let fb = frame_of(x as f32 + 1.0);
                 let Some((lo, hi)) = pk.range(k, fa, fb) else { break };
                 let frame = fa as u32;
-                let line = if frame < m.start || frame >= m.end {
+                let played = frame >= m.start && frame < m.end;
+                let line = if !played {
                     disabled
                 } else if m.looping && frame >= m.loop_start && frame < m.loop_end {
                     looping_col
                 } else {
                     line
                 };
-                let y0 = ly + lane_h / 2.0 - hi.clamp(-1.0, 1.0) * lane_h / 2.0;
-                let y1 = ly + lane_h / 2.0 - lo.clamp(-1.0, 1.0) * lane_h / 2.0;
-                p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), line);
+                let bar = |p: &mut Painter, lo: f32, hi: f32, col: Colour| {
+                    let y0 = ly + lane_h / 2.0 - hi.clamp(-1.0, 1.0) * lane_h / 2.0;
+                    let y1 = ly + lane_h / 2.0 - lo.clamp(-1.0, 1.0) * lane_h / 2.0;
+                    p.fill_rect(RectF::new(x as f32, y0, 1.0, (y1 - y0).max(1.0)), col);
+                };
+                let gain = amp_pts.as_ref().filter(|_| played).and_then(|pts| env_level(pts, (fa / pk.rate as f64) as f32, (fb / pk.rate as f64) as f32));
+                match gain {
+                    Some(g) => {
+                        bar(p, lo, hi, line.with_alpha(0.3));
+                        bar(p, lo * g, hi * g, line);
+                    }
+                    None => bar(p, lo, hi, line),
+                }
             }
         }
         // Timeline ([re:ad103f]) and the marker strip, over the span
@@ -1224,7 +1242,6 @@ impl Inspector {
         // [re:c29608]: Amp (top half when both
         // show) and Free envelopes over the waveform.
         let (amp, free) = self.env_visible;
-        let mode = model.layer_node(e, pad, l).and_then(|n| n.attr("PlaybackMode")).map_or("OneShot", dreist_dsp::voice::PlaybackMode::canonical).to_string();
         {
             let x_of = |t: f32| ((t * pk.rate) / frames - v0) / vl * w;
             let start_t = m.start as f32 / pk.rate;
@@ -1569,6 +1586,32 @@ fn envelope_points(model: &Model, e: usize, p: usize, l: usize, amp: bool, mode:
     dreist_editor_core::envcurve::points(&params, mode, start_t, end_t)
 }
 
+/// The amp level over one wave column (`ta`..`tb`, seconds) of a curve
+/// from [`envelope_points`]: its highest level there, `None` before the
+/// curve starts, the last level after it ends.
+fn env_level(pts: &[(f32, f32)], ta: f32, tb: f32) -> Option<f32> {
+    let (first, last) = (pts.first()?, pts.last()?);
+    if tb < first.0 {
+        return None;
+    }
+    if ta >= last.0 {
+        return Some(last.1);
+    }
+    let at = |t: f32| {
+        let i = pts.partition_point(|p| p.0 <= t);
+        if i == 0 {
+            return first.1;
+        }
+        if i == pts.len() {
+            return last.1;
+        }
+        let ((t0, v0), (t1, v1)) = (pts[i - 1], pts[i]);
+        if t1 > t0 { v0 + (v1 - v0) * (t - t0) / (t1 - t0) } else { v1 }
+    };
+    let inside = pts[pts.partition_point(|p| p.0 < ta)..pts.partition_point(|p| p.0 <= tb)].iter().map(|p| p.1);
+    Some(inside.fold(at(ta).max(at(tb)), f32::max))
+}
+
 /// #304 (option [`crate::modal::ENVELOPE_TO_END`], on by default): a One
 /// shot layer's sound stops at the end marker, so its drawn hold (seconds)
 /// ends there at the latest and the release follows. Off, as the original.
@@ -1676,6 +1719,20 @@ mod tests {
         model.envelope_to_end = false;
         assert!((sustain_end(&model) - 61.0).abs() < 0.05, "{}", sustain_end(&model));
         assert!(span(&model) > 60_000.0);
+    }
+
+    /// The amp level over one wave column: the curve's highest level
+    /// between the column's edges; none before the curve starts, the last
+    /// level after it ends.
+    #[test]
+    fn amp_level_over_a_column() {
+        let pts = [(1.0, 0.0), (2.0, 1.0), (3.0, 0.5), (4.0, 0.0)];
+        assert_eq!(env_level(&pts, 0.0, 0.5), None);
+        assert!((env_level(&pts, 1.5, 1.5).unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(env_level(&pts, 1.9, 2.1), Some(1.0));
+        assert!((env_level(&pts, 2.5, 2.6).unwrap() - 0.75).abs() < 1e-6);
+        assert_eq!(env_level(&pts, 5.0, 6.0), Some(0.0));
+        assert_eq!(env_level(&[], 1.0, 2.0), None);
     }
 
     #[test]

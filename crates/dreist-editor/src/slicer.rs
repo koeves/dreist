@@ -148,6 +148,9 @@ pub struct Slicer {
     timeline_menu: Option<Vec<usize>>,
     /// A Start (false) / End (true) marker drag.
     region_drag: Option<bool>,
+    /// Snap (option `SlicerSnapToSlices`): dragged Start and End markers
+    /// jump to nearby slice points.
+    pub(crate) snap: bool,
     /// The slice the Drag tool is dragging: its frames and number.
     pub drag_slice: Option<(u32, u32, usize)>,
 }
@@ -183,6 +186,10 @@ pub const DEFAULT_SENSITIVITY: f32 = 0.75;
 const REGION_GRAB: f32 = 6.0;
 /// The smallest region, in frames.
 const MIN_REGION: u32 = 64;
+/// Reach of Snap's magnet around a slice point, in pixels.
+const SNAP_REACH: f32 = 8.0;
+/// The option that keeps Snap on between sessions.
+const SNAP_OPTION: &str = "SlicerSnapToSlices";
 
 /// Preference "Quantize REX" (`AllocatorQuantizeREX`): extracted steps get
 /// no timing offset (pattern extraction [re:150941] sets lane 3 to
@@ -246,6 +253,7 @@ impl Slicer {
             timeline_menu: None,
             region_drag: None,
             drag_slice: None,
+            snap: false,
         };
         let Some(mut p) = panel else { return Ok(out) };
         p.name = "SlicePanel".into();
@@ -363,6 +371,7 @@ impl Slicer {
         // Slicing again keeps the locked slices, which are the last file's.
         self.slices.clear();
         self.timeline_beats = crate::timeline::beats_mode("Slicer");
+        self.snap = crate::options::Options::load().bool(SNAP_OPTION, false);
         // The panel shows the analysis' tempo, bars and beats as they are;
         // Auto only links them when one is edited ([re:168d6a]).
         self.reslice();
@@ -383,6 +392,34 @@ impl Slicer {
     fn in_region(&self, sl: &SlicePoint) -> bool {
         let (r0, r1) = self.region();
         !sl.deleted && sl.start >= r0 && sl.start <= r1
+    }
+
+    /// Where Snap pulls the Start and End markers, sorted: the slice points
+    /// in use, or in Divide mode (whose cuts move with the markers) the
+    /// transients at the Sensitivity and the locked slices; and the file's
+    /// two ends.
+    fn snap_targets(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = if self.mode == 0 {
+            self.slices.iter().filter(|s| !s.deleted).map(|s| s.start).collect()
+        } else {
+            let detected = slice::for_sensitivity(&self.analysis.slices, self.sensitivity);
+            detected.iter().chain(self.slices.iter().filter(|s| s.locked)).filter(|s| !s.deleted).map(|s| s.start).collect()
+        };
+        v.push(0);
+        v.push(self.frames());
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// `frame` pulled to the nearest Snap target within `SNAP_REACH` pixels
+    /// in a wave `w` wide; itself with Snap off or nothing in reach.
+    fn snap_frame(&self, frame: u32, w: f32) -> u32 {
+        if !self.snap {
+            return frame;
+        }
+        let x = self.x_of(frame, w);
+        self.snap_targets().into_iter().map(|t| (t, (self.x_of(t, w) - x).abs())).filter(|&(_, d)| d <= SNAP_REACH).min_by(|a, b| a.1.total_cmp(&b.1)).map_or(frame, |(t, _)| t)
     }
 
     /// The shown part of the file (first frame, end frame).
@@ -516,7 +553,7 @@ impl Slicer {
         if self.auto_load && self.tool == 3 {
             self.tool = 0;
         }
-        let (mode, tool, auto, multi, auto_load, previewing) = (self.mode, self.tool, self.auto_tempo, self.multi_layer, self.auto_load, self.previewing);
+        let (mode, tool, auto, multi, auto_load, previewing, snap) = (self.mode, self.tool, self.auto_tempo, self.multi_layer, self.auto_load, self.previewing, self.snap);
         let (sens, bpm, bars, beats, rex) = (self.sensitivity, self.analysis.bpm, self.analysis.bars, self.analysis.beats, self.rex);
         let Some(o) = app.ctrl_mut(&op) else { return };
         o.visible = open;
@@ -534,6 +571,7 @@ impl Slicer {
             "BothButton" | "AudioButton" | "PatternButton" => c.visible = !auto_load,
             "AutoDetect" => c.on = auto,
             "PreviewWave" => c.on = previewing,
+            "SnapButton" => c.on = snap,
             "SliceMode" => c.text = MODES[mode].into(),
             "Sensitivity" => {
                 c.visible = mode == 0;
@@ -882,6 +920,12 @@ impl Slicer {
                         }
                     }
                     "AutoDetect" => self.auto_tempo = *on,
+                    "SnapButton" => {
+                        self.snap = *on;
+                        let mut o = crate::options::Options::load();
+                        o.set(SNAP_OPTION, *on);
+                        o.save();
+                    }
                     "SliceMode" => app.open_menu(path, MODES.iter().map(|s| s.to_string()).collect(), Some(self.mode)),
                     "MultiLayersButton" => {
                         self.multi_layer = !self.multi_layer;
@@ -1001,6 +1045,8 @@ impl Slicer {
                     match kind {
                         MouseKind::Drag => {
                             let f = self.frame_at(*x, w).min(self.frames());
+                            // Cmd (Ctrl) moves the marker freely for the drag.
+                            let f = if app.mods.cmd { f } else { self.snap_frame(f, w) };
                             let (a, b) = self.region();
                             if end {
                                 self.analysis.end = f.max(a + MIN_REGION).min(self.frames());
@@ -1384,6 +1430,16 @@ impl Slicer {
                     pb.line_to(hx + 6.0, hy + 10.0);
                     pb.close();
                 };
+                // Dragging Start or End with Snap on: the targets outside the
+                // region show faintly, so the slice aimed at can be seen.
+                if self.snap && self.region_drag.is_some() {
+                    for t in self.snap_targets() {
+                        if (t < r0 || t > r1) && t >= v0 && t < v1 {
+                            let x = self.x_of(t, w).floor() + 0.5;
+                            p.line(x, top, x, h, SLATE.with_alpha(0.5), 1.0);
+                        }
+                    }
+                }
                 let mut on_top = Vec::new();
                 for (i, sl) in self.slices.iter().enumerate() {
                     if !self.in_region(sl) || sl.start < v0 || sl.start >= v1 {
@@ -1592,6 +1648,7 @@ mod tests {
             timeline_menu: None,
             region_drag: None,
             drag_slice: None,
+            snap: false,
         }
     }
 
@@ -1710,6 +1767,59 @@ mod tests {
             assert!((a - s as f32 / 1000.0).abs() < 1e-3, "{at:?}");
         }
         assert_eq!(at.len(), starts.len());
+    }
+
+    /// Dreist #311: with Snap on, a dragged Start or End jumps to a slice
+    /// point (or the file's ends) within the magnet's reach, also to one
+    /// outside the region; elsewhere it follows the pointer.
+    #[test]
+    fn snap_pulls_the_markers_to_nearby_slices() {
+        let mut s = blank();
+        s.mode = 0;
+        s.audio =
+            Some(Audio { data: std::sync::Arc::new(dreist_dsp::voice::SampleData { left: vec![0.0; 44100], right: None, sample_rate: 44100.0 }), buckets: Vec::new(), lanes: Vec::new(), timed: None });
+        s.slices = [5000u32, 20000, 30000].iter().map(|&f| SlicePoint::manual(f, false)).collect();
+        s.slices.push(SlicePoint { deleted: true, ..SlicePoint::manual(12000, false) });
+        s.analysis.start = 10000;
+        s.analysis.end = 25000;
+        // 441 px over 44100 frames: 100 frames a pixel, the magnet 800.
+        let w = 441.0;
+        s.snap = false;
+        assert_eq!(s.snap_frame(19500, w), 19500, "off: no snapping");
+        s.snap = true;
+        assert_eq!(s.snap_frame(19500, w), 20000);
+        assert_eq!(s.snap_frame(29300, w), 30000, "a slice past End pulls too");
+        assert_eq!(s.snap_frame(25000 + 1000, w), 26000, "out of reach: free");
+        assert_eq!(s.snap_frame(12100, w), 12100, "deleted points do not pull");
+        assert_eq!(s.snap_frame(400, w), 0, "the file's start");
+        assert_eq!(s.snap_frame(43800, w), 44100, "the file's end");
+        // Zoomed in, the same frames are farther apart on screen.
+        s.view = (19000, 23410);
+        assert_eq!(s.snap_frame(19500, w), 19500, "500 frames = 50 px when zoomed");
+        assert_eq!(s.snap_frame(19950, w), 20000);
+    }
+
+    /// Divide mode cuts move with the markers, so Snap aims at the detected
+    /// transients (at the Sensitivity) and the locked slices instead.
+    #[test]
+    fn snap_in_divide_mode_uses_the_transients_and_locked_slices() {
+        let mut s = blank();
+        s.mode = 1;
+        s.audio =
+            Some(Audio { data: std::sync::Arc::new(dreist_dsp::voice::SampleData { left: vec![0.0; 44100], right: None, sample_rate: 44100.0 }), buckets: Vec::new(), lanes: Vec::new(), timed: None });
+        s.analysis.slices = vec![SlicePoint::manual(15000, false)];
+        s.sensitivity = 1.0;
+        s.reslice();
+        s.slices.push(SlicePoint::manual(33000, true));
+        s.slices.sort_by_key(|p| p.start);
+        s.snap = true;
+        let w = 441.0;
+        let t = s.snap_targets();
+        assert!(t.contains(&15000) && t.contains(&33000), "{t:?}");
+        assert!(!t.contains(&11025), "the equal divisions are not targets: {t:?}");
+        assert_eq!(s.snap_frame(11300, w), 11300);
+        assert_eq!(s.snap_frame(15400, w), 15000);
+        assert_eq!(s.snap_frame(32500, w), 33000);
     }
 
     #[test]

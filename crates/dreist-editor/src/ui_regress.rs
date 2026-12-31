@@ -49,6 +49,44 @@ fn driver(scale: f32) -> Option<Driver<Hosted>> {
     Some(Driver::new(Hosted { ed, playing: false, step: 0 }, scale))
 }
 
+/// Tools › Preferences, click the check box `name`, press Finished and let
+/// the panel slide away (each frame checked); whether the box was on before.
+fn toggle_preference(d: &mut Driver<Hosted>, name: &str) -> bool {
+    let tools = d.app().root.path_of("ToolButton").expect("Tools");
+    d.step("open Tools");
+    d.click(&tools);
+    let m = d.app().menu.clone().expect("Tools menu");
+    let i = m.items.iter().position(|s| s == "Preferences").expect("Preferences");
+    d.step("pick Preferences");
+    d.app().menu = None;
+    d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
+    slide(d);
+    let p = d.s.ed.modals.prefs_path().expect("Preferences panel");
+    let at = |d: &mut Driver<Hosted>, n: &str| [p.clone(), d.app().ctrl(&p).and_then(|c| c.path_of(n)).unwrap_or_else(|| panic!("{n}"))].concat();
+    let cb = at(d, name);
+    let was = d.app().ctrl(&cb).expect("check box").on;
+    d.step(format!("click {name}"));
+    d.click(&cb);
+    assert_eq!(d.app().ctrl(&cb).expect("check box").on, !was, "{name} toggled");
+    let ok = at(d, "ConfirmButton");
+    d.step("press Finished");
+    d.click(&ok);
+    slide(d);
+    was
+}
+
+/// Frames, each checked, while a dialog slides in or out.
+fn slide(d: &mut Driver<Hosted>) {
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 100) {
+        for ev in d.app().animate() {
+            d.s.ed.handle(&ev);
+        }
+        d.frame();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Controls a sweep leaves alone.
 fn skip(_: &Ctrl) -> bool {
     false
@@ -597,6 +635,84 @@ fn envelope_attack_meets_its_handle() {
     check(&mut d, "dragged");
     d.assert_clean();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The waveform shaped by the amp envelope (Preferences option, off by
+/// default): with a sustain of 0.25 the full-colour wave reaches a quarter
+/// of its height and the unshaped wave shows faintly behind it; editing the
+/// sustain back to 1 redraws the full wave. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn amp_envelope_shapes_the_waveform() {
+    let (dir, _) = samples("shaped-wave");
+    // 2 s at ±0.9 every other frame: each column spans ±0.9.
+    let f = dir.join("square.wav");
+    let v: Vec<f32> = (0..88_200).map(|k| if k % 2 == 0 { 0.9 } else { -0.9 }).collect();
+    dreist_engine::write_wav(&f, 44100, &v, &v).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("a gated layer with sustain 0.25");
+    let e = d.s.ed.model.engine;
+    d.s.ed
+        .model
+        .layer_mut(e, 0, 0)
+        .set("AudioFileName", f.to_string_lossy())
+        .set("PlaybackMode", "Gated")
+        .set("AmpEnvAttack", 0.0)
+        .set("AmpEnvDecay", 0.0)
+        .set("AmpEnvSustain", 0.25)
+        .set("AmpEnvRelease", 0.0);
+    d.s.ed.sync();
+    d.app().dirty = true;
+    d.frame();
+    // The envelope overlays off, so only the wave is drawn.
+    for name in ["ShowAmpEnvButton", "ShowFreeEnvButton"] {
+        let b = layer_zoom_button(&d.app().root, name, &mut Vec::new()).unwrap_or_else(|| panic!("{name}"));
+        d.step(format!("turn {name} off"));
+        d.click(&b);
+    }
+    let wp = find(&mut d, "LayerWaveDisplay").expect("layer wave display");
+    let r = d.app().abs_rect(&wp);
+    let top = r.y + crate::timeline::WAVE_TOP as i32;
+    let lane_h = (r.y + r.h - top) / 2;
+    let (x, centre) = ((r.x + r.w / 2) as u32, top + lane_h / 2);
+    let at = |d: &mut Driver<Hosted>, level: f32| {
+        let img = d.s.ed.render_frame(1.0).clone();
+        img.pixel(x, (centre as f32 - level * lane_h as f32 / 2.0) as u32).unwrap()
+    };
+    let diff = |a: dreist_gui::tiny_skia::PremultipliedColorU8, b: dreist_gui::tiny_skia::PremultipliedColorU8| {
+        [a.red().abs_diff(b.red()), a.green().abs_diff(b.green()), a.blue().abs_diff(b.blue())].into_iter().max().unwrap()
+    };
+    let line = at(&mut d, 0.6);
+    assert_eq!(diff(line, at(&mut d, 0.1)), 0, "option off: the full wave");
+    d.step("turn the option on");
+    d.s.ed.modals.options.set(crate::modal::AMP_SHAPED_WAVE, true);
+    d.s.ed.sync();
+    d.frame();
+    assert_eq!(diff(line, at(&mut d, 0.1)), 0, "inside the sustain level: full colour");
+    let ghost = at(&mut d, 0.6);
+    assert!(diff(ghost, line) > 30, "above the sustain level: not full colour");
+    assert!(diff(ghost, at(&mut d, 0.97)) > 8, "the unshaped wave shows faintly");
+    d.step("edit the sustain to 1");
+    d.s.ed.model.layer_mut(e, 0, 0).set("AmpEnvSustain", 1.0);
+    d.s.ed.sync();
+    d.frame();
+    assert_eq!(diff(line, at(&mut d, 0.6)), 0, "the wave redraws at full height");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn layer_zoom_button(c: &Ctrl, name: &str, path: &mut Vec<usize>) -> Option<Vec<usize>> {
+    if c.name == name && c.attr("layerZoom").is_some() {
+        return Some(path.clone());
+    }
+    for (i, k) in c.children.iter().enumerate() {
+        path.push(i);
+        if let Some(p) = layer_zoom_button(k, name, path) {
+            return Some(p);
+        }
+        path.pop();
+    }
+    None
 }
 
 fn by_overload(c: &Ctrl, overload: &str, path: &mut Vec<usize>) -> Option<Vec<usize>> {
@@ -1704,25 +1820,16 @@ fn browser_lists_names_as_the_original() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Dreist #196: Tools › Show hints turned off from the menu (each frame
-/// checked): hovering a button shows nothing, a knob still reads out its
-/// value; turned back on, the button's hint returns.
+/// Dreist #196: Preferences › Show hints turned off (each frame checked):
+/// hovering a button shows nothing, a knob still reads out its value;
+/// turned back on, the button's hint returns.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn hints_can_be_turned_off() {
-    use dreist_gui::keys::Key;
     let Some(mut d) = driver(1.0) else { return };
     d.s.ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, true);
-    let tools = d.app().root.path_of("ToolButton").expect("Tools");
     let toggle = |d: &mut Driver<Hosted>| {
-        d.step("open Tools");
-        d.click(&tools);
-        let m = d.app().menu.clone().expect("Tools menu");
-        let i = m.items.iter().position(|s| s.ends_with("Show hints")).expect("Show hints");
-        d.step(format!("pick {}", m.items[i]));
-        d.app().menu = None;
-        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
-        d.frame();
+        toggle_preference(d, "HintsButton");
     };
     let hover = |d: &mut Driver<Hosted>, name: &str| {
         let p = d.app().root.path_of(name).unwrap_or_else(|| panic!("{name}"));
@@ -1739,7 +1846,6 @@ fn hints_can_be_turned_off() {
     assert!(hover(&mut d, "GlobalGain").is_some_and(|t| t.contains(':')), "the master knob still reads out its value");
     toggle(&mut d);
     assert!(hover(&mut d, "PlayButton").is_some(), "hints back on");
-    d.key(Key::Named("Escape"));
     d.assert_clean();
 }
 
@@ -1769,37 +1875,19 @@ fn source_buttons_cut_names_without_an_ellipsis() {
     d.assert_clean();
 }
 
-/// Dreist #172: Tools › Keep slice info in the settings folder, picked
-/// from the menu (each frame checked), shows its check mark; the slicer's
-/// Done then saves into that folder, not next to the sample.
+/// Dreist #172: Preferences › Keep slice info in the settings folder,
+/// ticked (each frame checked), stays ticked; the slicer's Done then saves
+/// into that folder, not next to the sample.
 #[test]
 #[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
 fn slice_info_folder_option() {
-    use dreist_gui::keys::Key;
     let (dir, files) = samples("slice-info");
     let store = dir.join("Slice Info Store");
     let places = dreist_engine::gsa::Places { folder: Some(store.clone()), keep: true };
     dreist_engine::gsa::with_places(places.clone(), || {
         let Some(mut d) = driver(1.0) else { return };
-        let tools = d.app().root.path_of("ToolButton").expect("Tools");
-        let label = "Keep slice info in the settings folder";
-        let item = |d: &mut Driver<Hosted>| {
-            d.step("open Tools");
-            d.click(&tools);
-            let m = d.app().menu.clone().expect("Tools menu");
-            let i = m.items.iter().position(|s| s.ends_with(label)).expect("menu item");
-            (m, i)
-        };
-        let (m, i) = item(&mut d);
-        assert_eq!(m.items[i], label, "off by default");
-        d.step("pick it");
-        d.app().menu = None;
-        d.s.event(&UiEvent::MenuSelected { anchor: m.anchor.clone(), name: "ToolButton".into(), index: i });
-        d.frame();
-        let (m, i) = item(&mut d);
-        assert!(m.items[i].starts_with(dreist_gui::menu::CHECK), "checked: {:?}", m.items[i]);
-        d.key(Key::Named("Escape"));
-        d.frame();
+        assert!(!toggle_preference(&mut d, "SliceInfoButton"), "off by default");
+        assert!(d.s.ed.modals.options.bool(crate::options::SLICE_INFO_OPTION, false), "on after Finished");
         d.step("open the slicer and press Done");
         assert!(d.s.ed.open_slicer(&files[1]));
         d.settle(30);
@@ -2253,4 +2341,168 @@ fn the_browser_path_keeps_its_drive() {
     b.browse("D:\\Loops\\Breaks".into());
     assert_eq!(b.nav_target(0), Some("D:\\Loops".into()));
     assert_eq!(b.nav_target(1), Some("D:\\Loops\\Breaks".into()));
+}
+
+/// Dreist #311: with Snap on, the End marker dragged near a slice lands on
+/// it, the slices beyond End showing faintly while it moves; Cmd (Ctrl)
+/// drags freely, and Snap off follows the pointer. Each frame checked.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn slicer_snap_pulls_start_and_end_to_slices() {
+    use dreist_gui::app::MouseButton;
+    let (dir, _) = samples("slicer-snap");
+    let f = dir.join("ten seconds.wav");
+    let left: Vec<f32> = (0..441000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    dreist_engine::write_wav(&f, 44100, &left, &left).unwrap();
+    let Some(mut d) = driver(1.0) else { return };
+    d.step("open the slicer with slices at 100000, 200000 and 300000");
+    assert!(d.s.ed.open_slicer(&f));
+    slide_slicer_in(&mut d);
+    {
+        let s = &mut d.s.ed.slicer;
+        s.mode = 0;
+        s.slices = [100_000u32, 200_000, 300_000].iter().map(|&p| dreist_dsp::slice::SlicePoint::manual(p, false)).collect();
+        s.analysis.start = 0;
+        s.analysis.end = 441_000;
+    }
+    d.app().dirty = true;
+    d.frame();
+    let wave = find(&mut d, "SliceWaveEditor").expect("wave");
+    let r = d.app().abs_rect(&wave);
+    let (x0, w) = (r.x as f32, r.w as f32);
+    let x_of = |f: u32| x0 + f as f32 / 441_000.0 * w;
+    let strip = r.y as f32 + 20.0;
+    let snap = d.app().root.path_of("SnapButton").expect("Snap button");
+    d.step("turn Snap on");
+    d.click(&snap);
+    assert!(d.s.ed.slicer.snap);
+    assert!(d.app().ctrl(&snap).is_some_and(|c| c.on), "the button shows it");
+    d.step("drag End to 5 px right of the slice at 200000");
+    d.drag((x_of(441_000) - 2.0, strip), (x_of(200_000) + 5.0, strip), 8);
+    assert_eq!(d.s.ed.slicer.analysis.end, 200_000);
+    d.step("drag Start to 4 px left of the slice at 100000");
+    d.drag((x_of(0) + 2.0, strip), (x_of(100_000) - 4.0, strip), 6);
+    assert_eq!(d.s.ed.slicer.analysis.start, 100_000);
+    d.step("Cmd-drag End near the slice at 300000: no snapping");
+    d.app().mods.cmd = true;
+    d.drag((x_of(200_000), strip), (x_of(300_000) + 5.0, strip), 6);
+    d.app().mods.cmd = false;
+    let e = d.s.ed.slicer.analysis.end;
+    assert!(e > 300_000 + 1000, "Cmd moves freely: {e}");
+    d.step("turn Snap off and drag End near the slice at 300000");
+    d.click(&snap);
+    assert!(!d.s.ed.slicer.snap);
+    d.move_to(x_of(e), strip);
+    d.press(MouseButton::Left);
+    d.move_to(x_of(300_000) - 5.0, strip);
+    d.release(MouseButton::Left);
+    let e = d.s.ed.slicer.analysis.end;
+    assert!(e < 300_000 - 1000, "Snap off follows the pointer: {e}");
+    d.assert_clean();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #316: the MIDI settings panel opens over a port scan that doesn't
+/// return (each frame checked): the window keeps drawing, the table says
+/// it is scanning and then that the ports don't answer, and the ports fill
+/// in once the scan comes back.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn device_settings_open_over_a_stuck_scan() {
+    use crate::devices::{AudioSetup, DeviceHost, MidiSetup};
+    struct Stuck(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+    impl DeviceHost for Stuck {
+        fn audio(&self, _: &str, _: &str) -> AudioSetup {
+            AudioSetup { outputs: vec!["Out".into()], default_output: "Out".into(), rates: vec![48000], default_rate: 48000, out_channels: 2, ..Default::default() }
+        }
+        fn midi(&self) -> MidiSetup {
+            let _ = self.0.lock().unwrap().recv();
+            MidiSetup { inputs: vec!["Keys".into()], outputs: vec!["Synth".into()] }
+        }
+        fn restart(&self, _: &dreist_formats::Node, _: Option<&std::path::Path>) {}
+    }
+    let Some(mut d) = driver(1.0) else { return };
+    let (go, rx) = std::sync::mpsc::channel();
+    d.s.ed.devices.host = Some(std::sync::Arc::new(Stuck(rx.into())));
+    let frames = |d: &mut Driver<Hosted>, ms: u64| {
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(ms) {
+            d.s.ed.animate();
+            d.frame();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    d.step("open MIDI settings");
+    let t = std::time::Instant::now();
+    d.s.ed.show_modal("midi");
+    assert!(t.elapsed() < std::time::Duration::from_millis(200), "the panel opens at once");
+    frames(&mut d, 800);
+    assert!(d.s.ed.devices.scanning(), "the port scan still runs");
+    assert!(d.s.ed.devices.midi_ports().inputs.is_empty());
+    d.step("wait past the slow note");
+    frames(&mut d, 3000);
+    d.step("let the scan finish");
+    go.send(()).unwrap();
+    frames(&mut d, 400);
+    assert!(!d.s.ed.devices.scanning());
+    assert_eq!(d.s.ed.devices.midi_ports().inputs, ["Keys"], "the ports fill in");
+    d.assert_clean();
+}
+
+/// Dialogs over a resized window (each frame checked): the shade covers
+/// the whole window and the dialog stays centred, at a bigger and a smaller
+/// size and when the window resizes while the dialog is open.
+#[test]
+#[ignore = "UI regression suite: cargo test --lib ui_regress -- --ignored"]
+fn dialog_shade_follows_the_window_size() {
+    for which in ["audio", "midi", "preferences", "about"] {
+        let Some(mut d) = driver(1.0) else { return };
+        d.resize(1800, 1100);
+        let slide = |d: &mut Driver<Hosted>| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_millis(crate::modal::DIALOG_MS as u64 + 100) {
+                d.s.ed.animate();
+                d.frame();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // The slide's end, however long the frames took.
+            d.s.ed.animate();
+            d.frame();
+        };
+        // Points near the right and bottom edges, outside any dialog.
+        let corners = |d: &mut Driver<Hosted>| {
+            let (w, h) = d.app().size();
+            [(w - 6, h - 6), (w - 6, h / 2), (w / 2, h - 6), (6, h - 6)]
+        };
+        let lum = |d: &mut Driver<Hosted>, (x, y): (i32, i32)| {
+            let p = d.s.ed.render_frame(1.0).pixel(x as u32, y as u32).unwrap();
+            p.red() as u32 + p.green() as u32 + p.blue() as u32
+        };
+        let check = |d: &mut Driver<Hosted>, what: &str, bare: &[u32]| {
+            let o = d.s.ed.app.root.children.iter().position(|c| c.overload == "ModalOverlay" && c.visible).map(|i| vec![i]).expect("a shown dialog");
+            let (root, shade) = (d.app().root.rect, d.app().abs_rect(&o));
+            assert_eq!((shade.w, shade.h), (root.w, root.h), "{which} {what}: the shade covers the window");
+            let panel = d.app().abs_rect(&[o.clone(), vec![0]].concat());
+            assert!((panel.x + panel.w / 2 - root.w / 2).abs() <= 1, "{which} {what}: the dialog is centred: {panel:?} in {root:?}");
+            for (k, pt) in corners(d).into_iter().enumerate() {
+                let l = lum(d, pt);
+                if let Some(b) = bare.get(k) {
+                    assert!(l < *b, "{which} {what}: {pt:?} is shaded ({l} vs {b})");
+                }
+            }
+        };
+        let pts = corners(&mut d);
+        let bare: Vec<u32> = pts.iter().map(|p| lum(&mut d, *p)).collect();
+        d.step(format!("open {which}"));
+        d.s.ed.show_modal(which);
+        slide(&mut d);
+        check(&mut d, "at 1800x1100", &bare);
+        d.resize(2000, 1200);
+        slide(&mut d);
+        check(&mut d, "resized open to 2000x1200", &[]);
+        d.resize(1300, 800);
+        slide(&mut d);
+        check(&mut d, "resized open to 1300x800", &[]);
+        d.assert_clean();
+    }
 }

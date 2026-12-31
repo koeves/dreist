@@ -405,7 +405,7 @@ fn device_tables_scroll_long_lists() {
         fn restart(&self, _: &dreist_formats::Node, _: Option<&std::path::Path>) {}
     }
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(dreist_formats::Node::new("root", None))) else { return };
-    ed.devices.host = Some(Box::new(Many));
+    ed.devices.host = Some(std::sync::Arc::new(Many));
     ed.show_modal("midi");
     std::thread::sleep(std::time::Duration::from_millis(600));
     ed.animate();

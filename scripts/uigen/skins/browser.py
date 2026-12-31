@@ -163,8 +163,10 @@ def slicer():
     ])
     wave = N("Panel", "WavePanel", (5, 50, W - 10, 410), pin="lrtb", style="WavePanelBackingStyle", kids=[
         N("Panel", "WaveDisplay", (2, 2, W - 14, 386), pin="lrtb", overloadClass="SliceWaveEditor", style="InvisibleStyle"),
-        N("Panel", "WaveZoomSlider", (2, 389, W - 85, 20), pin="lrb", displayName="WaveZoomSlider",
+        N("Panel", "WaveZoomSlider", (2, 389, W - 129, 20), pin="lrb", displayName="WaveZoomSlider",
           overloadClass="WaveDisplayZoomSlider", style="WaveDisplayZoomSliderStyle"),
+        btn("SnapButton", (W - 122, 389, 40, 20), "Snap", "Snap Start and End to nearby slices (Cmd/Ctrl-drag moves freely)",
+            momentary=False, style="WaveDisplayZoomButtonStyle", pin="rb"),
         N("Button", "PreviewWave", (W - 78, 389, 15, 20), pin="rb", displayName="Audition active portion", style="WaveDisplayZoomIconButtonStyle", text=""),
         N("Button", "LoopPreview", (W - 62, 389, 15, 20), pin="rb", displayName="Loop active portion", style="WaveDisplayZoomIconButtonStyle",
           text=""),

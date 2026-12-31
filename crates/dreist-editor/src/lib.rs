@@ -604,6 +604,14 @@ impl Editor {
         }
         self.animate_drop_highlights();
         self.save_window_size();
+        // Device scans that came in (or turned slow) repaint their panel.
+        if self.devices.poll() {
+            self.sync();
+            if let Some(o) = self.devices.shown_overlay() {
+                let r = self.app.abs_rect(&o);
+                self.app.invalidate_rect(r);
+            }
+        }
         if self.filefind.scanning() {
             // The progress bar and label repaint, not the window.
             let before = self.app.marks();

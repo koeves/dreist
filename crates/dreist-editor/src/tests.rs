@@ -4048,6 +4048,29 @@ fn ui_scale_applies_at_once_and_no_restores_it() {
     assert_eq!(ed.modals.options.int("LastEditorScaleFactor", 0), 100);
 }
 
+/// The "Shape the waveform with the amp envelope" checkbox: off by
+/// default, clear of the documents path row, and Finished turns the
+/// option on for the wave display.
+#[test]
+fn shaped_wave_option_is_a_preferences_checkbox() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    assert!(!ed.model.amp_shaped_wave, "off by default");
+    ed.modals.show(&mut ed.app, modal::Kind::Preferences);
+    let Some(p) = ed.modals.prefs_path() else { return };
+    let find = |ed: &Editor, n: &str| ed.app.ctrl(&p).and_then(|c| c.path_of(n)).map(|q| [p.clone(), q].concat()).unwrap_or_else(|| panic!("{n}"));
+    let cb = find(&ed, "ShapedWaveButton");
+    assert!(!ed.app.ctrl(&cb).unwrap().on);
+    let (cb_rect, docs) = (ed.app.abs_rect(&cb), ed.app.abs_rect(&find(&ed, "DocumentsPath")));
+    let menu = ed.app.abs_rect(&find(&ed, "RemMod"));
+    assert!(menu.y + menu.h <= docs.y, "the last menu {menu:?} clears the documents path {docs:?}");
+    assert!(cb_rect.y + cb_rect.h <= menu.y);
+    ed.handle(&UiEvent::Clicked { path: cb, name: "ShapedWaveButton".into(), id: 100000, on: true });
+    let ok = find(&ed, "ConfirmButton");
+    ed.handle(&UiEvent::Clicked { path: ok, name: "ConfirmButton".into(), id: 100007, on: false });
+    assert!(ed.modals.options.bool(modal::AMP_SHAPED_WAVE, false));
+    assert!(ed.model.amp_shaped_wave, "the wave display follows");
+}
+
 #[test]
 fn ui_style_applies_at_once() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
@@ -5086,54 +5109,94 @@ fn browser_column_headings_sort_filter_and_columns() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Tools no longer lists the option toggles that moved to Preferences.
 #[test]
-fn tools_menu_toggles_save_samples_with_presets() {
+fn tools_menu_has_no_option_toggles() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     let tb = ed.app.root.path_of("ToolButton").unwrap();
-    let open = |ed: &mut Editor| {
-        ed.handle(&UiEvent::Clicked { path: tb.clone(), name: "ToolButton".into(), id: 0, on: false });
-        ed.app.menu.take().unwrap().items
-    };
-    let items = open(&mut ed);
-    let i = items.iter().position(|s| s.ends_with("Save samples with presets")).unwrap();
-    assert_eq!(items[i], "✓ Save samples with presets");
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
-    assert!(!project::embed_samples());
-    assert_eq!(open(&mut ed)[i], "Save samples with presets");
+    ed.handle(&UiEvent::Clicked { path: tb, name: "ToolButton".into(), id: 0, on: false });
+    let items = ed.app.menu.take().unwrap().items;
+    for label in ["Save samples with presets", "Keep slice info in the settings folder", "Show hints"] {
+        assert!(!items.iter().any(|s| s.ends_with(label)), "{label} is in Preferences, not Tools: {items:?}");
+    }
+    assert_eq!(items.last().map(String::as_str), Some("Export as audio..."), "no trailing separator");
+    // The longer check box list clears the documents path row, and the
+    // panel fits the smallest window.
+    ed.modals.show(&mut ed.app, modal::Kind::Preferences);
+    let p = ed.modals.prefs_path().expect("Preferences");
+    let rect = |ed: &Editor, n: &str| ed.app.abs_rect(&[p.clone(), ed.app.ctrl(&p).and_then(|c| c.path_of(n)).unwrap_or_else(|| panic!("{n}"))].concat());
+    let (hints, menu, docs) = (rect(&ed, "HintsButton"), rect(&ed, "RemMod"), rect(&ed, "DocumentsPath"));
+    assert!(hints.y + hints.h <= menu.y && menu.y + menu.h <= docs.y, "{hints:?} {menu:?} {docs:?}");
+    let panel = ed.app.ctrl(&p).unwrap().children.iter().map(|c| c.rect.h).max().unwrap_or(0);
+    assert!(panel > 500 && panel <= dreist_gui::app::MIN_WINDOW.1, "the panel ({panel} px) fits the smallest window");
+}
+
+/// Open Preferences, set the check box `name` to `on`, press Finished.
+fn prefs_set(ed: &mut Editor, name: &str, on: bool) {
+    ed.modals.show(&mut ed.app, modal::Kind::Preferences);
+    ed.sync();
+    let p = ed.modals.prefs_path().expect("Preferences open");
+    let find = |ed: &Editor, n: &str| ed.app.ctrl(&p).and_then(|c| c.path_of(n)).map(|q| [p.clone(), q].concat()).unwrap_or_else(|| panic!("{n}"));
+    let cb = find(ed, name);
+    ed.handle(&UiEvent::Clicked { path: cb, name: name.into(), id: 100000, on });
+    let ok = find(ed, "ConfirmButton");
+    ed.handle(&UiEvent::Clicked { path: ok, name: "ConfirmButton".into(), id: 100007, on: false });
+    prefs_slide_out(ed);
+}
+
+/// Let the closed Preferences panel slide out of the way.
+fn prefs_slide_out(ed: &mut Editor) {
+    ed.sync();
+    std::thread::sleep(std::time::Duration::from_millis(modal::DIALOG_MS as u64 + 80));
+    ed.animate();
+    ed.sync();
+}
+
+/// The check box `name` in a freshly opened Preferences panel.
+fn prefs_box(ed: &mut Editor, name: &str) -> bool {
+    ed.modals.show(&mut ed.app, modal::Kind::Preferences);
+    ed.sync();
+    let p = ed.modals.prefs_path().expect("Preferences open");
+    let cb = ed.app.ctrl(&p).and_then(|c| c.path_of(name)).map(|q| [p.clone(), q].concat()).unwrap_or_else(|| panic!("{name}"));
+    let on = ed.app.ctrl(&cb).unwrap().on;
+    let cancel = ed.app.ctrl(&p).and_then(|c| c.path_of("CancelButton")).map(|q| [p.clone(), q].concat()).expect("Cancel");
+    ed.handle(&UiEvent::Clicked { path: cancel, name: "CancelButton".into(), id: 100008, on: false });
+    prefs_slide_out(ed);
+    on
 }
 
 #[test]
-fn tools_menu_toggles_keeping_slice_info_in_the_settings_folder() {
+fn preferences_toggle_save_samples_with_presets() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
-    let tb = ed.app.root.path_of("ToolButton").unwrap();
-    let open = |ed: &mut Editor| {
-        ed.handle(&UiEvent::Clicked { path: tb.clone(), name: "ToolButton".into(), id: 0, on: false });
-        ed.app.menu.take().unwrap().items
-    };
-    let items = open(&mut ed);
-    let i = items.iter().position(|s| s.ends_with("Keep slice info in the settings folder")).expect("menu item");
-    assert_eq!(items[i], "Keep slice info in the settings folder", "off by default");
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    prefs_set(&mut ed, "SaveSamplesButton", true);
+    assert!(prefs_box(&mut ed, "SaveSamplesButton"));
+    prefs_set(&mut ed, "SaveSamplesButton", false);
+    assert!(!project::embed_samples());
+    assert!(!prefs_box(&mut ed, "SaveSamplesButton"));
+    prefs_set(&mut ed, "SaveSamplesButton", true);
+    assert!(project::embed_samples());
+}
+
+#[test]
+fn preferences_toggle_keeping_slice_info_in_the_settings_folder() {
+    let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
+    assert!(!prefs_box(&mut ed, "SliceInfoButton"), "off by default");
+    prefs_set(&mut ed, "SliceInfoButton", true);
     assert!(ed.modals.options.bool(options::SLICE_INFO_OPTION, false));
-    assert_eq!(open(&mut ed)[i], "✓ Keep slice info in the settings folder");
+    assert!(prefs_box(&mut ed, "SliceInfoButton"));
     let p = options::slice_info_places(&ed.modals.options);
     assert!(p.keep && p.folder.as_ref().is_some_and(|f| f.ends_with("Slice Info")));
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    prefs_set(&mut ed, "SliceInfoButton", false);
     assert!(!ed.modals.options.bool(options::SLICE_INFO_OPTION, true));
 }
 
-/// Dreist #196: Tools › Show hints (on by default) turned off hides the
-/// tooltips that only name a control, and keeps the value readouts.
+/// Dreist #196: Preferences › Show hints (on by default) turned off hides
+/// the tooltips that only name a control, and keeps the value readouts.
 #[test]
-fn tools_menu_turns_hints_off() {
+fn preferences_turn_hints_off() {
     let Ok(mut ed) = Editor::new(dreist_gui::skin::default_theme(), Model::new(project::new_document())) else { return };
     ed.modals.options.set(crate::editor::tools_menu::HINTS_OPTION, true);
     ed.sync();
-    let tb = ed.app.root.path_of("ToolButton").unwrap();
-    let open = |ed: &mut Editor| {
-        ed.handle(&UiEvent::Clicked { path: tb.clone(), name: "ToolButton".into(), id: 0, on: false });
-        ed.app.menu.take().unwrap().items
-    };
     let hover = |ed: &mut Editor, name: &str| -> Option<String> {
         let path = ed.app.root.path_of(name).unwrap();
         let (x, y) = ed.app.origin(&path);
@@ -5146,14 +5209,12 @@ fn tools_menu_turns_hints_off() {
         ed.handle(&UiEvent::ToolTip { path: t });
         ed.app.tooltip.as_ref().map(|t| t.text.clone())
     };
-    let items = open(&mut ed);
-    let i = items.iter().position(|s| s.ends_with("Show hints")).expect("menu item");
-    assert_eq!(items[i], "✓ Show hints", "on by default");
+    assert!(prefs_box(&mut ed, "HintsButton"), "on by default");
     assert!(hover(&mut ed, "PlayButton").is_some(), "a button's hint shows");
     assert!(hover(&mut ed, "StepLengthCombo").is_some(), "a help text shows");
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    prefs_set(&mut ed, "HintsButton", false);
     assert!(!ed.modals.options.bool(crate::editor::tools_menu::HINTS_OPTION, true));
-    assert_eq!(open(&mut ed)[i], "Show hints");
+    assert!(!prefs_box(&mut ed, "HintsButton"));
     assert_eq!(hover(&mut ed, "PlayButton"), None, "button hints are gone");
     assert_eq!(hover(&mut ed, "StepLengthCombo"), None, "help texts are gone");
     for name in ["GlobalGain", "AmpEnvHold"] {
@@ -5161,7 +5222,7 @@ fn tools_menu_turns_hints_off() {
     }
     let split = ed.app.root.path_of("VSplit0").expect("velocity split editor");
     assert!(ed.shows_values(&split), "the velocity split editors read out their velocities");
-    ed.handle(&UiEvent::MenuSelected { anchor: tb.clone(), name: "ToolButton".into(), index: i });
+    prefs_set(&mut ed, "HintsButton", true);
     assert!(hover(&mut ed, "PlayButton").is_some(), "back on");
 }
 

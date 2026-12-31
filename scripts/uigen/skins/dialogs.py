@@ -37,7 +37,7 @@ def about():
 
 
 def preferences():
-    W, H = 502, 590
+    W, H = 502, 610
     rows = [("MultiButton", "Pattern editor right click opens menu"),
             ("ForceModeButton", "Forced layers fall through if none found"),
             ("AutoAssign", "Auto assign MIDI CC's to graphs for export"),
@@ -51,11 +51,15 @@ def preferences():
             ("YAxisPadVelocityButton", "Use Y-axis pad velocity mode"),
             ("RetardButton", "Use Audio Unit host timing correction"),
             ("SlicerEnterButton", "Enter key presses Done in the slicer"),
-            ("EnvelopeEndButton", "One shot envelopes end at the end marker")]
-    X = 280
-    kids = [N("Button", n, (X, 8 + i * 24, 16, 16), displayName=cap, id=100000, style="DefaultCheckboxButtonStyle")
+            ("EnvelopeEndButton", "One shot envelopes end at the end marker"),
+            ("ShapedWaveButton", "Shape the waveform with the amp envelope"),
+            ("SaveSamplesButton", "Save samples with presets"),
+            ("SliceInfoButton", "Keep slice info in the settings folder"),
+            ("HintsButton", "Show hints")]
+    X, PITCH = 280, 20
+    kids = [N("Button", n, (X, 8 + i * PITCH, 16, 16), displayName=cap, id=100000, style="DefaultCheckboxButtonStyle")
             for i, (n, cap) in enumerate(rows)]
-    y = 8 + len(rows) * 24 - 4
+    y = 8 + len(rows) * PITCH - 4
     kids.append(N("ButtonGroup", "MIDIModeGroup", (X, y, 94, 20), displayName="MIDI numbering", id=100000,
                   optIsVertical=False, intLeftSpacing=0, intRightSpacing=0, intTopSpacing=0, intBottomSpacing=0,
                   kids=[N("Button", "CtrlButton", (k * 32, 0, 30, 20), id=i, style="DefaultButtonStyle", text=t)
